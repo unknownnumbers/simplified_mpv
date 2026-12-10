@@ -1,12 +1,5 @@
 [
   {
-    "name": "mpv",
-    "version": "0.42.0",
-    "url": "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip",
-    "sha256": "c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd",
-    "target": ""
-  },
-  {
     "name": "uosc",
     "version": "5.13.0",
     "url": "https://github.com/tomasklaen/uosc/releases/download/5.13.0/uosc.zip",
@@ -29,11 +22,10 @@
     "target": "portable_config/yt-dlp.exe"
   },
   {
-    "name": "Deno",
-    "version": "2.9.8",
-    "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
-    "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
-    "member": "deno.exe",
-    "target": "portable_config/deno.exe"
+    "name": "QuickJS-NG",
+    "version": "0.14.0",
+    "url": "https://github.com/quickjs-ng/quickjs/releases/download/v0.14.0/qjs-windows-x86_64.exe",
+    "sha256": "dc9c72c0269d361405d8b7031ad91840cc1e8c5b08e319f89778f4d883326518",
+    "target": "portable_config/qjs.exe"
   }
 ]

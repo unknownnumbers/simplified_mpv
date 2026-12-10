@@ -20,7 +20,7 @@ simplified_mpv is a portable mpv setup for Windows x64. The interface language i
 Use Windows x64 with .NET Framework 4.8. Extract the offline package, then run the command below in Windows PowerShell from the extracted folder.
 
 ```powershell
-.\Install.ps1 -Destination "$env:LOCALAPPDATA\simplified_mpv"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destination "$env:LOCALAPPDATA\simplified_mpv"
 ```
 
 Open `mpv.exe` in the destination folder. The setup verifies the bundled dependencies and installs them offline.
@@ -41,7 +41,7 @@ Close mpv before upgrading and run the same command. The installer updates manag
 
 ## Build from source
 
-Save the pinned upstream files from [dependencies.json](dependencies.json) in a dependency folder. Run this command from the source checkout with a new output folder.
+Save the pinned upstream files from [dependencies.json](dependencies.json) and the binary archives from [runtime-lock.json](runtime-lock.json) in a dependency folder. Run this command from the source checkout with a new output folder. See [Source and licenses](THIRD-PARTY.md) for the corresponding sources.
 
 ```powershell
 .\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.0

@@ -15,6 +15,36 @@ $out = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $out) { throw 'Choose a fresh output directory.' }
 $build = Join-Path ([IO.Path]::GetTempPath()) ('simplified-mpv-build-' + [Guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($build) | Out-Null
+
+function Copy-LockedRuntime($LockPath, $PayloadPath) {
+    $runtime = Get-Content -LiteralPath $LockPath -Raw | ConvertFrom-Json
+    $tar = (Get-Command tar.exe -CommandType Application).Source
+    $scratch = Join-Path $build 'native'
+    foreach ($entry in $runtime.packages.PSObject.Properties) {
+        $record = $entry.Value
+        $archive = [IO.Path]::GetFullPath((Join-Path $DependencyCache $record.binaryArchive))
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $record.binarySha256) {
+            throw "Checksum mismatch for $($record.binaryArchive)."
+        }
+        $stage = Join-Path $scratch $entry.Name
+        [IO.Directory]::CreateDirectory($stage) | Out-Null
+        $items = @($record.files.PSObject.Properties)
+        if ($record.notices) { $items += @($record.notices.PSObject.Properties) }
+        $members = @($items | ForEach-Object { $_.Value.sourcePath })
+        & $tar -xf $archive -C $stage -- @members
+        if ($LASTEXITCODE -ne 0) { throw "Extraction failed for $($record.binaryArchive)." }
+        foreach ($item in $items) {
+            $inputFile = Join-Path $stage $item.Value.sourcePath
+            $target = Join-Path $PayloadPath $item.Name
+            if ((Get-FileHash -LiteralPath $inputFile -Algorithm SHA256).Hash -ne $item.Value.sha256) {
+                throw "Checksum mismatch for $($item.Name)."
+            }
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+            Copy-Item -LiteralPath $inputFile -Destination $target
+        }
+    }
+}
+
 try {
     $sourceZip = Join-Path $build 'source.zip'
     & $git -C $PSScriptRoot archive --format=zip "--output=$sourceZip" $commit
@@ -23,8 +53,9 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($sourceZip, $source)
     $package = New-Item -ItemType Directory -Path (Join-Path $build 'package')
     $files = @('Install.ps1', 'dependencies.json', 'README.md', 'README.zh-TC.md',
-        'README.zh-SC.md', 'CHANGELOG.md', 'THIRD-PARTY.md', 'licenses', 'payload')
+        'README.zh-SC.md', 'CHANGELOG.md', 'THIRD-PARTY.md', 'licenses', 'payload', 'runtime-lock.json')
     foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination $package.FullName -Recurse }
+    Copy-LockedRuntime (Join-Path $source 'runtime-lock.json') (Join-Path $package.FullName 'payload')
     $deps = New-Item -ItemType Directory -Path (Join-Path $package.FullName 'dependencies')
     $dependencies = Get-Content -LiteralPath (Join-Path $source 'dependencies.json') -Raw | ConvertFrom-Json
     foreach ($dep in $dependencies) {

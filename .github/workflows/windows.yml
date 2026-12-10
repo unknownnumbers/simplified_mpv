@@ -1,0 +1,62 @@
+name: Verify Windows package
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch locked dependencies
+        shell: pwsh
+        run: |
+          $cache = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'offline-dependencies')
+          $paths = @(Get-Content dependencies.json -Raw | ConvertFrom-Json | Select-Object -ExpandProperty url)
+          $lock = Get-Content runtime-lock.json -Raw | ConvertFrom-Json
+          $paths += @($lock.packages.PSObject.Properties | ForEach-Object { $_.Value.binaryUrl })
+          $cacheDirectory = $cache.FullName
+          $paths | ForEach-Object -Parallel {
+            $ErrorActionPreference = 'Stop'
+            $name = [IO.Path]::GetFileName(([uri]$_).AbsolutePath)
+            Invoke-WebRequest -Uri $_ -OutFile (Join-Path $using:cacheDirectory $name) -MaximumRetryCount 2 -TimeoutSec 90
+          } -ThrottleLimit 8
+      - name: Compile and verify a clean offline install
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'offline-build'
+          $cache = Join-Path $env:RUNNER_TEMP 'offline-dependencies'
+          .\Build.ps1 -OutputDirectory $out -DependencyCache $cache -Revision $env:GITHUB_SHA
+          $package = Join-Path $env:RUNNER_TEMP 'package'
+          Expand-Archive -LiteralPath (Join-Path $out 'simplified_mpv-windows-x64.zip') -DestinationPath $package
+          if ((Get-Content -LiteralPath (Join-Path $package 'source-commit.txt')) -ne $env:GITHUB_SHA) {
+            throw 'The archive points to a different source commit.'
+          }
+          $installed = Join-Path $env:RUNNER_TEMP 'fresh install'
+          & (Join-Path $package 'Install.ps1') -Destination $installed
+          $player = Join-Path $installed 'mpv.com'
+          if (-not (Test-Path -LiteralPath $player)) { throw 'Console wrapper missing.' }
+          $version = & $player --no-config --version
+          if ($LASTEXITCODE -ne 0 -or ($version -join ' ') -notmatch 'mpv v?0\.42\.0') {
+            throw 'Installed player could not start.'
+          }
+          $volume = Join-Path $installed 'portable_config/volume-state.log'
+          Set-Content -LiteralPath $volume -Value '41.5' -Encoding ASCII
+          $config = Join-Path $installed 'portable_config/input.conf'
+          Add-Content -LiteralPath $config -Value '# test user binding'
+          $before = Get-FileHash -LiteralPath $volume, $config
+          & (Join-Path $package 'Install.ps1') -Destination $installed
+          foreach ($file in $before) {
+            if ((Get-FileHash -LiteralPath $file.Path).Hash -ne $file.Hash) {
+              throw 'A user setting changed during upgrade.'
+            }
+          }

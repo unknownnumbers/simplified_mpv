@@ -14,7 +14,7 @@ simplified_mpv 是 Windows x64 的便携式 mpv 配置包. 提供中文界面, �
 请使用装有 .NET Framework 4.8 的 Windows x64. 解压离线包后, 在解压后的文件夹中用 Windows PowerShell 运行以下命令.
 
 ```powershell
-.\Install.ps1 -Destination "$env:LOCALAPPDATA\simplified_mpv"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destination "$env:LOCALAPPDATA\simplified_mpv"
 ```
 
 打开目标文件夹中的 `mpv.exe`. 安装程序会核对随附的依赖并离线安装.

@@ -133,7 +133,7 @@ try {
             $pending = $change.Target + '.incoming-' + [Guid]::NewGuid().ToString('N')
             try {
                 Copy-ReleaseFile $change.Source $pending
-                if ($change.Existing) { [IO.File]::Replace($pending, $change.Target, $null) }
+                if ($change.Existing) { [IO.File]::Replace($pending, $change.Target, [NullString]::Value) }
                 else { [IO.File]::Move($pending, $change.Target) }
             }
             finally { [IO.File]::Delete($pending) }

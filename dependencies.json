@@ -1,0 +1,39 @@
+[
+  {
+    "name": "mpv",
+    "version": "0.42.0",
+    "url": "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip",
+    "sha256": "c7d4ff6a67dd33659f71d81efa56335fea2213c7522fd67235f3abf0d9ea1dbd",
+    "target": ""
+  },
+  {
+    "name": "uosc",
+    "version": "5.13.0",
+    "url": "https://github.com/tomasklaen/uosc/releases/download/5.13.0/uosc.zip",
+    "sha256": "4be9da3289285300fa374496c3f1bfd7bb20ac08e890d25bd5a06b28eebe4882",
+    "target": "portable_config"
+  },
+  {
+    "name": "MediaInfo",
+    "version": "25.10",
+    "url": "https://mediaarea.net/download/binary/libmediainfo0/25.10/MediaInfo_DLL_25.10_Windows_x64_WithoutInstaller.zip",
+    "sha256": "5ed9c6711ba8e1458f1746961f454e7f42529d6df2189b2b57aa6a65216c980c",
+    "member": "MediaInfo.dll",
+    "target": "portable_config/helpers/MediaInfo.dll"
+  },
+  {
+    "name": "yt-dlp",
+    "version": "2026.12.06",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp.exe",
+    "sha256": "ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5",
+    "target": "portable_config/yt-dlp.exe"
+  },
+  {
+    "name": "Deno",
+    "version": "2.9.8",
+    "url": "https://github.com/denoland/deno/releases/download/v2.9.8/deno-x86_64-pc-windows-msvc.zip",
+    "sha256": "cba84b26e0df5ae7f74fc66b86a95b866872a86292ebd84fa1e959927edd93bf",
+    "member": "deno.exe",
+    "target": "portable_config/deno.exe"
+  }
+]

@@ -1,0 +1,11 @@
+/dist/
+/qa/
+/dependencies/
+*.pdb
+*.exe
+*.dll
+*.zip
+*.log
+playlist-panel-window.json
+watch_later/
+cache/

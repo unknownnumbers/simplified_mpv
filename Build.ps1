@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$git = (Get-Command git -CommandType Application).Source
+$git = (Get-Command git.exe -CommandType Application | Select-Object -First 1).Source
 $commit = & $git -C $PSScriptRoot rev-parse --verify --end-of-options "$Revision^{commit}"
 if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'A valid Git commit is required.' }
 $out = [IO.Path]::GetFullPath($OutputDirectory)
@@ -18,7 +18,7 @@ $build = Join-Path ([IO.Path]::GetTempPath()) ('simplified-mpv-build-' + [Guid]:
 
 function Copy-LockedRuntime($LockPath, $PayloadPath) {
     $runtime = Get-Content -LiteralPath $LockPath -Raw | ConvertFrom-Json
-    $tar = (Get-Command tar.exe -CommandType Application).Source
+    $tar = (Get-Command tar.exe -CommandType Application | Select-Object -First 1).Source
     $scratch = Join-Path $build 'native'
     foreach ($entry in $runtime.packages.PSObject.Properties) {
         $record = $entry.Value

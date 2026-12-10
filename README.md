@@ -51,3 +51,4 @@ Save the pinned upstream files from [dependencies.json](dependencies.json) and t
 
 - Extend real-device testing for HDR displays, audio-output switching, and multi-monitor docking at different display scales.
 - Expand coverage of live-stream quality changes and reconnect behavior.
+- Test Java-based Blu-ray menus with compatible discs and a Java runtime.

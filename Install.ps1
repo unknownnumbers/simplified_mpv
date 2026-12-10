@@ -16,7 +16,6 @@ if ($destinationPath.TrimEnd('\') -eq [IO.Path]::GetPathRoot($destinationPath).T
     throw 'Choose a dedicated installation folder.'
 }
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
 $dependencies = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'dependencies.json') -Raw | ConvertFrom-Json
 $work = Join-Path ([IO.Path]::GetTempPath()) ('simplified-mpv-' + [Guid]::NewGuid().ToString('N'))
 $image = Join-Path $work 'image'
@@ -26,35 +25,6 @@ New-Item -ItemType Directory -Path $image, $downloads | Out-Null
 function Copy-ReleaseFile($Source, $Target) {
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Target)) | Out-Null
     [IO.File]::Copy($Source, $Target, $true)
-}
-
-function Expand-UpstreamAsset($Dependency, $AssetPath) {
-    $zip = [IO.Compression.ZipFile]::OpenRead($AssetPath)
-    try {
-        if ($Dependency.member) {
-            $entry = $zip.GetEntry($Dependency.member)
-            if ($null -eq $entry) { throw "Missing archive entry $($Dependency.member)." }
-            $target = Join-Path $image $Dependency.target
-            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $false)
-            return
-        }
-        $root = $image
-        if ($Dependency.target) { $root = Join-Path $root $Dependency.target }
-        $root = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
-        foreach ($entry in $zip.Entries) {
-            if (-not $entry.Name) { continue }
-            if ($Dependency.name -eq 'uosc' -and $entry.FullName -like 'scripts/uosc/bin/*' -and
-                $entry.Name -ne 'ziggy-windows.exe') { continue }
-            $target = [IO.Path]::GetFullPath([IO.Path]::Combine($root, $entry.FullName))
-            if (-not $target.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
-                throw "Invalid archive path $($entry.FullName)."
-            }
-            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $false)
-        }
-    }
-    finally { $zip.Dispose() }
 }
 
 function Assert-NoLinks($Path) {
@@ -78,8 +48,7 @@ try {
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $dep.sha256) {
             throw "Checksum mismatch for $asset."
         }
-        if ($asset.EndsWith('.zip')) { Expand-UpstreamAsset $dep $file }
-        else { Copy-ReleaseFile $file (Join-Path $image $dep.target) }
+        Copy-ReleaseFile $file (Join-Path $image $dep.target)
     }
     foreach ($file in Get-ChildItem -LiteralPath $payloadPath -Force -Recurse -File) {
         $relative = $file.FullName.Substring($payloadPath.Length + 1)

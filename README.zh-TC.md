@@ -35,7 +35,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destinati
 
 ## 從源碼構建
 
-切換至對應版本的源碼後, 在 Windows PowerShell 執行下列指令. 請選用新的輸出資料夾.
+將 [dependencies.json](dependencies.json) 和 [runtime-lock.json](runtime-lock.json) 所列的上游二進位封裝放入同一個依賴資料夾. 切換至對應版本的源碼, 在 Windows PowerShell 執行下列指令. 對應源碼請見 [第三方授權](THIRD-PARTY.md).
 
 ```powershell
 .\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.0
@@ -45,3 +45,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destinati
 
 - 擴充 HDR 顯示、音訊輸出切換, 以及不同顯示縮放比例下的多螢幕貼合實測.
 - 增加直播畫質切換及重新連線的測試案例.
+- 使用相容光碟及 Java 執行環境測試 Blu-ray 互動式選單.

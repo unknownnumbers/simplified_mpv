@@ -53,19 +53,55 @@ try {
     [IO.Compression.ZipFile]::ExtractToDirectory($sourceZip, $source)
     $package = New-Item -ItemType Directory -Path (Join-Path $build 'package')
     $files = @('Install.ps1', 'dependencies.json', 'README.md', 'README.zh-TC.md',
-        'README.zh-SC.md', 'CHANGELOG.md', 'THIRD-PARTY.md', 'licenses', 'payload', 'runtime-lock.json')
+        'README.zh-SC.md', 'CHANGELOG.md', 'THIRD-PARTY.md', 'licenses', 'payload', 'runtime-lock.json',
+        'source-lock.json', 'source-notice-lock.json', 'source-corrections')
     foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination $package.FullName -Recurse }
     Copy-LockedRuntime (Join-Path $source 'runtime-lock.json') (Join-Path $package.FullName 'payload')
     $deps = New-Item -ItemType Directory -Path (Join-Path $package.FullName 'dependencies')
     $dependencies = Get-Content -LiteralPath (Join-Path $source 'dependencies.json') -Raw | ConvertFrom-Json
-    foreach ($dep in $dependencies) {
+    $installDependencies = @(foreach ($dep in $dependencies) {
         $name = [IO.Path]::GetFileName(([uri]$dep.url).AbsolutePath)
         $file = Join-Path $DependencyCache $name
         if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $dep.sha256) {
             throw "Checksum mismatch for offline dependency $name."
         }
-        Copy-Item -LiteralPath $file -Destination $deps.FullName
-    }
+        if (-not $name.EndsWith('.zip')) {
+            Copy-Item -LiteralPath $file -Destination $deps.FullName
+            $dep
+            continue
+        }
+        $zip = [IO.Compression.ZipFile]::OpenRead($file)
+        $payload = Join-Path $package.FullName 'payload/portable_config'
+        try {
+            if ($dep.member) {
+                $targets = [ordered]@{ 'MediaInfo.dll' = 'helpers/MediaInfo.dll';
+                    'Developers/License.html' = 'licenses/MediaInfoLib-License.html' }
+                foreach ($member in $targets.Keys) {
+                    $entry = $zip.GetEntry($member)
+                    if (-not $entry) { throw "Missing archive member $member." }
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $payload $targets[$member]), $false)
+                }
+            }
+            else {
+                $base = [IO.Path]::GetFullPath($payload).TrimEnd('\') + '\'
+                foreach ($entry in $zip.Entries) {
+                    $relative = $entry.FullName
+                    if (-not $entry.Name -or $relative -notmatch '^(scripts/uosc/|fonts/)' -or
+                        ($relative.StartsWith('scripts/uosc/bin/') -and $entry.Name -ne 'ziggy-windows.exe')) { continue }
+                    $target = [IO.Path]::GetFullPath([IO.Path]::Combine($base, $relative))
+                    if (-not $target.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) {
+                        throw "Invalid archive path $relative."
+                    }
+                    if (Test-Path -LiteralPath $target) { continue }
+                    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+                    [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $false)
+                }
+            }
+        }
+        finally { $zip.Dispose() }
+    })
+    ConvertTo-Json -InputObject $installDependencies -Depth 4 |
+        Set-Content -LiteralPath (Join-Path $package.FullName 'dependencies.json') -Encoding UTF8
     $helpers = Join-Path $package.FullName 'payload/portable_config/helpers'
     $exe = Join-Path $helpers 'PlaylistPanel.exe'
     $manifest = Join-Path $helpers 'PlaylistPanel.manifest'

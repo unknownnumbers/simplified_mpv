@@ -2,10 +2,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Destination,
-    [string]$DependencyCache = (Join-Path $PSScriptRoot 'dependencies')
+    [string]$DependencyCache
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $DependencyCache) { $DependencyCache = Join-Path $PSScriptRoot 'dependencies' }
 if (-not [Environment]::Is64BitOperatingSystem) { throw 'Windows x64 is required.' }
 $destinationPath = [IO.Path]::GetFullPath($Destination)
 $payloadPath = Join-Path $PSScriptRoot 'payload'

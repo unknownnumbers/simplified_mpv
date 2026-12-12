@@ -35,29 +35,32 @@ internal sealed partial class PlaylistPanel
 
     private string[] SortedQueue(string key, bool descending)
     {
-        IEnumerable<PlaylistEntry> sorted;
+        return SortEntries(playlist, key, descending, DurationSeconds)
+            .Select(row => Convert.ToString(row.Id, CultureInfo.InvariantCulture)).ToArray();
+    }
+
+    private static IEnumerable<PlaylistEntry> SortEntries(IEnumerable<PlaylistEntry> entries,
+        string key, bool descending, Func<PlaylistEntry, long> durationSeconds)
+    {
         if (key == "duration")
         {
             // Snapshot the asynchronous duration once per row. Stable ordering
             // preserves the previous queue order among ties in either direction.
-            var knownFirst = playlist.Select(row => new { Row = row, Seconds = DurationSeconds(row) })
+            var knownFirst = entries.Select(row => new { Row = row, Seconds = durationSeconds(row) })
                 .OrderBy(item => item.Seconds < 0);
-            sorted = (descending ? knownFirst.ThenByDescending(item => item.Seconds)
+            return (descending ? knownFirst.ThenByDescending(item => item.Seconds)
                 : knownFirst.ThenBy(item => item.Seconds)).Select(item => item.Row);
         }
-        else
+
+        Func<PlaylistEntry, string> text;
+        switch (key)
         {
-            Func<PlaylistEntry, string> text;
-            switch (key)
-            {
-                case "title": text = row => row.Title; break;
-                case "filename": text = row => row.FileStem; break;
-                case "extension": text = row => row.Extension; break;
-                default: throw new ArgumentOutOfRangeException("key");
-            }
-            sorted = descending ? playlist.OrderByDescending(text, QueueTextComparer) : playlist.OrderBy(text, QueueTextComparer);
+            case "title": text = row => row.Title; break;
+            case "filename": text = row => row.FileStem; break;
+            case "extension": text = row => row.Extension; break;
+            default: throw new ArgumentOutOfRangeException("key");
         }
-        return sorted.Select(row => Convert.ToString(row.Id, CultureInfo.InvariantCulture)).ToArray();
+        return descending ? entries.OrderByDescending(text, QueueTextComparer) : entries.OrderBy(text, QueueTextComparer);
     }
 
     private bool MatchesQueue(string[] ids)

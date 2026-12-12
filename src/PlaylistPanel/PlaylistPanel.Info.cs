@@ -1,8 +1,10 @@
 using System;
 using System.ComponentModel;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -151,7 +153,7 @@ internal sealed partial class PlaylistPanel
         return dialog;
     }
 
-    private static class MediaInfoReport
+    internal static class MediaInfoReport
     {
         // MediaInfo shares some formatting options across instances.
         private static readonly object optionLock = new object();
@@ -170,6 +172,9 @@ internal sealed partial class PlaylistPanel
         [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)]
         private delegate IntPtr SetOption(IntPtr reader, string name, string value);
         private delegate IntPtr FormatReport(IntPtr reader, UIntPtr reserved);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)]
+        private delegate IntPtr GetField(IntPtr reader, int stream, UIntPtr index, string field,
+            int infoKind, int searchKind);
 
         private static T Export<T>(IntPtr library, string name) where T : class
         {
@@ -180,17 +185,61 @@ internal sealed partial class PlaylistPanel
 
         internal static string[] Read(string path)
         {
-            var file = new FileInfo(path);
-            long bytes = file.Length;
+            long bytes = new FileInfo(path).Length;
+            int error;
+            var reports = WithReader(path, delegate(IntPtr library, IntPtr reader, SetOption option) {
+                var inform = Export<FormatReport>(library, "Inform");
+                option(reader, "Complete", "0");
+                string standard = Marshal.PtrToStringUni(inform(reader, UIntPtr.Zero));
+                if (string.IsNullOrWhiteSpace(standard)) throw new IOException("MediaInfo 未讀到媒體欄位.");
+                option(reader, "Complete", "1");
+                string complete = Marshal.PtrToStringUni(inform(reader, UIntPtr.Zero));
+                return string.IsNullOrWhiteSpace(complete) ? new[] { standard } : new[] { standard, complete };
+            }, out error);
+            return reports ?? new[] { string.Format("檔案: {0}\r\n大小: {1:N0} bytes\r\n\r\n無法載入 MediaInfo.dll. {2}",
+                path, bytes, new Win32Exception(error).Message) };
+        }
+
+        internal static void ReadMissingMetadata(string path, LocalMediaInfo info)
+        {
+            int error;
+            try
+            {
+                WithReader(path, delegate(IntPtr library, IntPtr reader, SetOption option) {
+                    var get = Export<GetField>(library, "Get");
+                    foreach (string field in new[] { "Title", "Track", "Movie" })
+                    {
+                        if (info.Title != null) break;
+                        string title = GetGeneralField(get, reader, field);
+                        if (!string.IsNullOrWhiteSpace(title)) info.Title = title.Trim();
+                    }
+                    long milliseconds;
+                    if (Interlocked.Read(ref info.Seconds) < 0 && long.TryParse(GetGeneralField(get, reader, "Duration"),
+                            NumberStyles.None, CultureInfo.InvariantCulture, out milliseconds) && milliseconds > 0)
+                        Interlocked.Exchange(ref info.Seconds, milliseconds / 1000);
+                    return info;
+                }, out error);
+            }
+            catch (IOException) { }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        private static string GetGeneralField(GetField get, IntPtr reader, string field)
+        {
+            return Marshal.PtrToStringUni(get(reader, 0, UIntPtr.Zero, field, 1, 0));
+        }
+
+        private static T WithReader<T>(string path, Func<IntPtr, IntPtr, SetOption, T> read, out int error) where T : class
+        {
             string libraryPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "MediaInfo.dll");
             lock (optionLock)
             {
                 IntPtr library = LoadLibraryExW(libraryPath, IntPtr.Zero, SearchDllDirectoryAndSystem32);
+                error = 0;
                 if (library == IntPtr.Zero)
                 {
-                    int error = Marshal.GetLastWin32Error();
-                    return new[] { string.Format("檔案: {0}\r\n大小: {1:N0} bytes\r\n\r\n無法載入 MediaInfo.dll. {2}",
-                        path, bytes, new Win32Exception(error).Message) };
+                    error = Marshal.GetLastWin32Error();
+                    return null;
                 }
                 try
                 {
@@ -198,19 +247,13 @@ internal sealed partial class PlaylistPanel
                     var delete = Export<DeleteReader>(library, "Delete");
                     var open = Export<OpenFile>(library, "Open");
                     var option = Export<SetOption>(library, "Option");
-                    var inform = Export<FormatReport>(library, "Inform");
                     IntPtr reader = create();
                     if (reader == IntPtr.Zero) throw new IOException("MediaInfo 無法建立讀取器.");
                     try
                     {
                         option(reader, "Internet", "No");
                         if (open(reader, path) == UIntPtr.Zero) throw new IOException("MediaInfo 無法開啟此檔案.");
-                        option(reader, "Complete", "0");
-                        string standard = Marshal.PtrToStringUni(inform(reader, UIntPtr.Zero));
-                        if (string.IsNullOrWhiteSpace(standard)) throw new IOException("MediaInfo 未讀到媒體欄位.");
-                        option(reader, "Complete", "1");
-                        string complete = Marshal.PtrToStringUni(inform(reader, UIntPtr.Zero));
-                        return string.IsNullOrWhiteSpace(complete) ? new[] { standard } : new[] { standard, complete };
+                        return read(library, reader, option);
                     }
                     finally { delete(reader); }
                 }

@@ -27,14 +27,18 @@ Open `mpv.exe` in the destination folder. The setup verifies the bundled depende
 
 Close mpv before upgrading and run the same command. The installer updates managed files that still match their installed versions. It preserves edited settings and user state. A conflict with an edited program file stops the upgrade before writing.
 
+For a customized `portable_config/menu.conf`, copy the new entries for folder loading, sorting, and random start from `payload/portable_config/menu.conf` in the extracted package into your menu.
+
 ## Quick start
 
 | Task | Controls |
 | --- | --- |
 | Open media | Drop files on the player or use `Ctrl+O`. Use `Ctrl+Shift+O` to add files to the queue. Copy a media or live-stream URL and use `Ctrl+V` to open it. |
+| Queue the folder when opening one file | In `開啟`, enable `開啟單檔時載入同資料夾媒體`. Playback starts at the chosen file. The default is filename ascending. Choose either direction for filename, title, duration, or extension under `資料夾清單的預設排序`. Both settings are remembered. |
 | Control playback | Use `Space` to play or pause. The square stop button keeps the queue available. Use the left and right arrow keys to seek by 0.5 seconds, or add `Ctrl` for 5 seconds. Hover over the timeline for a video preview. Use `L` to toggle single-file looping. |
 | Browse and arrange the queue | Use `F8` to open the separate window. Browse files in its file-list tab, and select multiple rows with `Ctrl`, `Shift`, or `Ctrl+A`. Drag queued rows to reorder them. Click a column heading to sort, and click it again to reverse the order. Right-click a file to open a copyable MediaInfo report. |
 | Attach the playlist window | Use the attachment control and choose the left or right side. The attached windows move together. |
+| Start from a random item | Choose `隨機開始` from the player's playlist menu or the queue's right-click menu. The existing playback mode and queue order still apply. |
 | Select subtitles and lyrics | Automatic video subtitle selection prefers TC, then SC, then English. Same-name sidecar subtitles take priority within each group. Music prefers embedded timed lyrics, with same-name LRC as a fallback. The right-click menu offers manual selection. |
 | Adjust sound and resume behavior | Use the up and down arrow keys for volume. Holding `Ctrl` or `Shift` sets a larger step. Volume carries across sessions. Playback position and track selection can be remembered by enabling the resume option. |
 | See shortcuts | Use `F1` for the current controls and configured step sizes. |
@@ -44,7 +48,7 @@ Close mpv before upgrading and run the same command. The installer updates manag
 Save the pinned upstream files from [dependencies.json](dependencies.json) and the binary archives from [runtime-lock.json](runtime-lock.json) in a dependency folder. Run this command from the source checkout with a new output folder. See [Source and licenses](THIRD-PARTY.md) for the corresponding sources.
 
 ```powershell
-.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.0
+.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.1
 ```
 
 ## To do

@@ -7,8 +7,6 @@ local options = require('mp.options')
 local power_shell = (os.getenv('SystemRoot') or 'C:\\Windows')
     .. '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
 local dialog_open = false
-local episode_autoload = false
-local episode_property = 'user-data/playback-controls/episode-autoload'
 
 local dialog_types = {
     media = {
@@ -74,8 +72,21 @@ local function choose(kind, on_accept)
     end)
 end
 
+local function play_queued_item(index)
+    local id = mp.get_property_number('playlist/' .. index .. '/id')
+    if not id then return end
+    mp.set_property_number('user-data/folder-playlist/explicit-entry', id)
+    if mp.commandv('playlist-play-index', index) then mp.set_property_bool('pause', false) end
+end
+
 local function open_media(kind, append)
     choose(kind, function(paths)
+        if append and kind == 'media' and #paths == 1 and mp.get_property_number('playlist-count', 0) == 0
+                and mp.get_property_bool('user-data/folder-playlist/enabled') then
+            local added = mp.command_native({'loadfile', paths[1], 'append'})
+            if added and mp.get_property_number('playlist/0/id') == added.playlist_entry_id then play_queued_item(0) end
+            return
+        end
         for index, path in ipairs(paths) do
             local flags = 'append'
             if index == 1 then flags = append and 'append+play' or 'replace' end
@@ -117,23 +128,6 @@ local function paste_url(low_delay)
     end
 end
 
-mp.set_property_native(episode_property, episode_autoload)
-mp.add_hook('on_load', 50, function()
-    if not episode_autoload or mp.get_property_number('playlist-count', 0) ~= 1
-            or mp.get_property('playlist-path') then return end
-    local path = mp.get_property('stream-open-filename', '')
-    if path:find('://', 1, true) then return end
-    local extension = path:match('%.([^./\\]+)$')
-    if not extension then return end
-    for _, video_extension in ipairs(mp.get_property_native('options/video-exts', {})) do
-        if extension:lower() == video_extension:lower() then
-            mp.set_property('file-local-options/autocreate-playlist', 'same')
-            mp.set_property('file-local-options/directory-mode', 'ignore')
-            return
-        end
-    end
-end)
-
 mp.register_script_message('open-files', function() open_media('media', false) end)
 mp.register_script_message('append-files', function() open_media('media', true) end)
 mp.register_script_message('open-folder', function() open_media('folder', false) end)
@@ -143,9 +137,10 @@ mp.register_script_message('load-audio', function() add_track('audio', 'audio-ad
 mp.register_script_message('open-url', function() paste_url(false) end)
 mp.register_script_message('open-url-low-latency', function() paste_url(true) end)
 mp.register_script_message('toggle-episode-autoload', function()
-    episode_autoload = not episode_autoload
-    mp.set_property_native(episode_property, episode_autoload)
-    mp.osd_message(episode_autoload and '已開啟下次開啟影片時的同資料夾接播' or '已關閉同資料夾接播')
+    mp.commandv('script-message-to', 'folder_playlist', 'toggle')
+end)
+mp.observe_property('user-data/folder-playlist/enabled', 'bool', function(_, enabled)
+    mp.set_property_bool('user-data/playback-controls/episode-autoload', enabled == true)
 end)
 
 local stopped_entry_id
@@ -197,9 +192,14 @@ mp.register_script_message('toggle-playback', function()
         mp.commandv('cycle', 'pause')
     elseif mp.get_property_number('playlist-count', 0) > 0 then
         local index = math.max(0, mp.get_property_number('playlist-current-pos', -1))
-        mp.commandv('playlist-play-index', index)
-        mp.set_property_bool('pause', false)
+        play_queued_item(index)
     end
+end)
+
+math.randomseed(os.time() + utils.getpid())
+mp.register_script_message('start-at-random-item', function()
+    local count = mp.get_property_number('playlist-count', 0)
+    if count > 0 then play_queued_item(math.random(count) - 1) end
 end)
 
 mp.register_script_message('toggle-file-loop', function()

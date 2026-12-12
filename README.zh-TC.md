@@ -21,6 +21,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destinati
 
 升級前先關閉 mpv, 再執行同一條指令. 安裝程式會更新自上次安裝後未變更的受管理檔案, 並保留改過的設定和使用者資料. 如果已修改的程式檔案發生衝突, 安裝程式會在寫入前停止.
 
+如果自訂過 `portable_config/menu.conf`, 請從解壓後的 `payload/portable_config/menu.conf` 把資料夾載入、排序和隨機開始的新項目合併到自訂選單.
+
 ## 快速上手
 
 | 要做的事 | 操作 |
@@ -29,6 +31,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destinati
 | 控制播放 | 按 `Space` 播放或暫停. 方形停止鈕會保留清單. 左右方向鍵跳轉 0.5 秒, 加按 `Ctrl` 跳轉 5 秒. 滑鼠停在進度條上可預覽影片. 按 `L` 切換單檔循環. |
 | 瀏覽檔案及排列清單 | 按 `F8` 開啟獨立視窗, 在檔案列表分頁瀏覽. 用 `Ctrl`、`Shift` 多選, 或用 `Ctrl+A` 全選. 在播放清單中拖曳選取列可調整順序. 點欄名排序, 再點一次反轉排序. 右鍵點檔案可開啟並複製 MediaInfo 報告. |
 | 貼合播放清單 | 用貼合控制選擇左側或右側. 貼合後, 兩個視窗會一起移動. |
+| 開單檔時載入資料夾 | 在 `開啟` 選單勾選 `開啟單檔時載入同資料夾媒體`, 從點選的檔案開始播放. `資料夾清單的預設排序` 預設檔名升序, 可改用檔名、曲目、時長或副檔名的升序或降序. 兩項設定會記憶. |
+| 從隨機一項開始 | 在播放器的播放清單選單或清單視窗的右鍵選單選擇 `隨機開始`. 後續沿用目前的播放模式和清單順序. |
 | 選擇字幕和歌詞 | 影片字幕依序優先選擇 TC、SC、英文. 同一類別優先使用同名外掛字幕. 音樂優先顯示內嵌同步歌詞, 其次為同名 LRC. 右鍵選單可手動切換. |
 | 調整音量和續播設定 | 用上下方向鍵調音量, 加按 `Ctrl` 或 `Shift` 可放大步進. 重開播放器會沿用音量. 若需要記住進度及選軌, 可啟用續播選項. |
 | 查閱快捷鍵 | 按 `F1` 查看常用快捷鍵及目前的步進設定. |
@@ -38,7 +42,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destinati
 將 [dependencies.json](dependencies.json) 和 [runtime-lock.json](runtime-lock.json) 所列的上游二進位封裝放入同一個依賴資料夾. 切換至對應版本的源碼, 在 Windows PowerShell 執行下列指令. 對應源碼請見 [第三方授權](THIRD-PARTY.md).
 
 ```powershell
-.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.0
+.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.1
 ```
 
 ## 待辦

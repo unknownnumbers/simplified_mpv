@@ -144,6 +144,7 @@ local function act_on_item(action, id)
             local index = i - 1
             -- mpv moves an entry before the target index, or to the end.
             if action == 'play' then
+                mp.set_property_number('user-data/folder-playlist/explicit-entry', entry_id)
                 mp.commandv('playlist-play-index', index)
                 mp.set_property_bool('pause', false)
             elseif action == 'remove' then
@@ -271,8 +272,12 @@ mp.register_script_message('remove-items', function(ids)
     if playing_id then act_on_item('remove', playing_id) end
 end)
 
-mp.register_script_message('play-path', function(path)
+mp.register_script_message('play-path', function(path, kind)
     if not path or path == '' then return end
+    if kind == 'media' and mp.get_property_bool('user-data/folder-playlist/enabled') then
+        if mp.commandv('loadfile', path, 'replace') then mp.set_property_bool('pause', false) end
+        return
+    end
     local added = mp.command_native({'loadfile', path, 'append'})
     if added and added.playlist_entry_id then act_on_item('play', added.playlist_entry_id) end
 end)

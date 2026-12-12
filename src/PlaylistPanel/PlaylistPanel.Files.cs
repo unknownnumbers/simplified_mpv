@@ -8,10 +8,11 @@ using System.Windows.Forms;
 
 internal sealed partial class PlaylistPanel
 {
-    private static readonly HashSet<string> BrowserExtensions = new HashSet<string>((
+    private static readonly HashSet<string> MediaExtensions = new HashSet<string>((
         "aac ac3 aif aiff alac amr ape au dff dsf dts eac3 flac m4a m4b mka mp1 mp2 mp3 mpc oga ogg ogm opus tak thd tta wav weba wma wv " +
-        "3g2 3gp asf avi flv iso ivf m2t m2ts m4v mj2 mkv mov mp4 mpeg mpg mts mxf ogv rm rmvb ts vob webm wmv y4m " +
-        "cue edl m3u m3u8 pls strm").Split(' '), StringComparer.OrdinalIgnoreCase);
+        "3g2 3gp asf avi flv iso ivf m2t m2ts m4v mj2 mkv mov mp4 mpeg mpg mts mxf ogv rm rmvb ts vob webm wmv y4m").Split(' '), StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> PlaylistExtensions = new HashSet<string>(
+        "cue edl m3u m3u8 pls strm".Split(' '), StringComparer.OrdinalIgnoreCase);
     private readonly Panel listPages = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly TableLayoutPanel filePage = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private readonly TextBox folderAddress = new TextBox();
@@ -187,7 +188,8 @@ internal sealed partial class PlaylistPanel
                 foreach (var item in new DirectoryInfo(target).EnumerateFileSystemInfos())
                 {
                     if ((item.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
-                    if (item is DirectoryInfo || BrowserExtensions.Contains(item.Extension.TrimStart('.')))
+                    string extension = item.Extension.TrimStart('.');
+                    if (item is DirectoryInfo || MediaExtensions.Contains(extension) || PlaylistExtensions.Contains(extension))
                         result.Add(item);
                 }
                 result.Sort(delegate(FileSystemInfo a, FileSystemInfo b) {
@@ -268,7 +270,8 @@ internal sealed partial class PlaylistPanel
         if (existing != null)
             connection.Send(new object[] { "script-message-to", "playlist_panel", "item", "play", existing.Id.ToString() });
         else
-            connection.Send(new object[] { "script-message-to", "playlist_panel", "play-path", entry.FullName });
+            connection.Send(new object[] { "script-message-to", "playlist_panel", "play-path", entry.FullName,
+                MediaExtensions.Contains(entry.Extension.TrimStart('.')) ? "media" : "playlist" });
     }
 
     private string[] SelectedBrowserFiles()

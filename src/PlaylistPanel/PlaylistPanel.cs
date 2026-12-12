@@ -20,6 +20,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--folder-entries")
+            return PlaylistPanel.WriteFolderEntries(args[1], args[2]);
+
         if (args.Length == 2 && args[0] == "--media-info")
         {
             string path = args[1];
@@ -189,10 +192,16 @@ internal sealed partial class PlaylistPanel : Form
         var mediaInfo = new ToolStripMenuItem("顯示媒體資訊...");
         Control contextSource = null;
         mediaInfo.Click += delegate { ShowMediaInfo(contextSource); };
-        selectionMenu.Items.AddRange(new ToolStripItem[] { mediaInfo, new ToolStripSeparator(), selectRows });
+        var randomStart = new ToolStripMenuItem("隨機開始");
+        randomStart.Click += delegate {
+            connection.Send(new object[] { "script-message-to", "playback_controls", "start-at-random-item" });
+        };
+        selectionMenu.Items.AddRange(new ToolStripItem[] { mediaInfo, randomStart, new ToolStripSeparator(), selectRows });
         selectionMenu.Opening += delegate {
             contextSource = selectionMenu.SourceControl;
             mediaInfo.Enabled = CanShowMediaInfo(contextSource);
+            randomStart.Visible = !showingFiles;
+            randomStart.Enabled = connected && playlist.Count > 0;
             selectRows.Enabled = showingFiles ? browserList.Items.Count > 0 : list.Items.Count > 0;
         };
         list.ContextMenuStrip = browserList.ContextMenuStrip = selectionMenu;
@@ -502,15 +511,9 @@ internal sealed partial class PlaylistPanel : Form
 
                 var filename = Field(entry, "filename") as string ?? string.Empty;
                 var title = Field(entry, "title") as string;
-                string name = DisplayName(filename);
-                int dot = name.LastIndexOf('.');
-                bool hasExtension = dot > 0 && dot < name.Length - 1;
-                var row = new PlaylistEntry {
-                    Id = Field(entry, "id"), FullIndex = playlist.Count, Filename = filename,
-                    Name = name, FileStem = hasExtension ? name.Substring(0, dot) : name,
-                    Extension = hasExtension ? name.Substring(dot) : string.Empty,
-                    PlaylistTitle = string.IsNullOrWhiteSpace(title) || title == name || title == filename ? null : title.Trim()
-                };
+                var row = CreateEntry(filename, title);
+                row.Id = Field(entry, "id");
+                row.FullIndex = playlist.Count;
                 playbackTitles.TryGetValue(Convert.ToString(row.Id, CultureInfo.InvariantCulture), out row.PlaybackTitle);
                 if (Equals(Field(entry, "current"), true))
                     current = row;
@@ -528,6 +531,19 @@ internal sealed partial class PlaylistPanel : Form
         RequestLocalMetadata();
         RenderPlaylist(true);
         ScheduleOrderCheck();
+    }
+
+    private static PlaylistEntry CreateEntry(string filename, string title = null)
+    {
+        string name = DisplayName(filename);
+        int dot = name.LastIndexOf('.');
+        bool hasExtension = dot > 0 && dot < name.Length - 1;
+        return new PlaylistEntry {
+            Filename = filename, Name = name,
+            FileStem = hasExtension ? name.Substring(0, dot) : name,
+            Extension = hasExtension ? name.Substring(dot) : string.Empty,
+            PlaylistTitle = string.IsNullOrWhiteSpace(title) || title == name || title == filename ? null : title.Trim()
+        };
     }
 
     private void RequestLocalMetadata()
@@ -584,7 +600,6 @@ internal sealed partial class PlaylistPanel : Form
             if (stopReadingMetadata)
                 return;
             try { file.Read(); }
-            catch (COMException) { }
             finally { file.ReadFinished = true; }
             if (Interlocked.Exchange(ref metadataRepaintQueued, 1) == 0)
                 OnUiThread(delegate
@@ -1005,6 +1020,14 @@ internal sealed class LocalMediaInfo
         if (!File.Exists(path))
             return;
 
+        try { ReadShellMetadata(); }
+        catch (COMException) { }
+        if (Title == null || Interlocked.Read(ref Seconds) < 0)
+            PlaylistPanel.MediaInfoReport.ReadMissingMetadata(path, this);
+    }
+
+    private void ReadShellMetadata()
+    {
         Guid interfaceId = typeof(IPropertyStore).GUID;
         IPropertyStore store;
         int result = SHGetPropertyStoreFromParsingName(path, IntPtr.Zero, HandlerPropertiesOnly, ref interfaceId, out store);

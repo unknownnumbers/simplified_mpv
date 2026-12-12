@@ -76,21 +76,40 @@ local function play_queued_item(index)
     local id = mp.get_property_number('playlist/' .. index .. '/id')
     if not id then return end
     mp.set_property_number('user-data/folder-playlist/explicit-entry', id)
-    if mp.commandv('playlist-play-index', index) then mp.set_property_bool('pause', false) end
+    if not mp.commandv('playlist-play-index', index) then return end
+    mp.set_property_bool('pause', false)
+    return id
+end
+
+local function append_path_command(kind, path)
+    local extension = path:lower():match('%.([^./\\]+)$')
+    if kind == 'folder' or extension == 'pls' then return 'loadlist' end
+    if extension ~= 'm3u' and extension ~= 'm3u8' then return 'loadfile' end
+
+    -- HLS uses M3U syntax but is one playable stream.
+    local file = io.open(path, 'rb')
+    if not file then return 'loadfile' end
+    local hls = false
+    for line in file:lines() do
+        if line:upper():match('^#EXT%-X%-') then hls = true; break end
+    end
+    file:close()
+    return hls and 'loadfile' or 'loadlist'
 end
 
 local function open_media(kind, append)
     choose(kind, function(paths)
-        if append and kind == 'media' and #paths == 1 and mp.get_property_number('playlist-count', 0) == 0
-                and mp.get_property_bool('user-data/folder-playlist/enabled') then
-            local added = mp.command_native({'loadfile', paths[1], 'append'})
-            if added and mp.get_property_number('playlist/0/id') == added.playlist_entry_id then play_queued_item(0) end
+        if append then
+            local command = {'script-message-to', 'playlist_panel', 'append-paths', 'play'}
+            for _, path in ipairs(paths) do
+                command[#command + 1] = append_path_command(kind, path)
+                command[#command + 1] = path
+            end
+            mp.command_native(command)
             return
         end
         for index, path in ipairs(paths) do
-            local flags = 'append'
-            if index == 1 then flags = append and 'append+play' or 'replace' end
-            mp.commandv('loadfile', path, flags)
+            mp.commandv('loadfile', path, index == 1 and 'replace' or 'append')
         end
     end)
 end
@@ -199,17 +218,137 @@ end)
 math.randomseed(os.time() + utils.getpid())
 mp.register_script_message('start-at-random-item', function()
     local count = mp.get_property_number('playlist-count', 0)
-    if count > 0 then play_queued_item(math.random(count) - 1) end
+    if count < 1 then return end
+    local id = play_queued_item(math.random(count) - 1)
+    if id then mp.commandv('script-message', 'portable-playlist-panel-locate-random', tostring(id)) end
 end)
 
-mp.register_script_message('toggle-file-loop', function()
-    local enable = mp.get_property('loop-file') ~= 'inf'
-    if enable then
-        mp.set_property('ab-loop-a', 'no')
-        mp.set_property('ab-loop-b', 'no')
+local loop_labels = {off = '不循環', track = '單曲循環', playlist = '清單循環'}
+
+local function set_loop_mode(mode)
+    if not loop_labels[mode] then return end
+    mp.set_property('ab-loop-a', 'no')
+    mp.set_property('ab-loop-b', 'no')
+    mp.set_property('loop-file', mode == 'track' and 'inf' or 'no')
+    mp.set_property('loop-playlist', mode == 'playlist' and 'inf' or 'no')
+    mp.osd_message(loop_labels[mode])
+end
+
+mp.register_script_message('set-loop-mode', set_loop_mode)
+mp.register_script_message('cycle-loop-mode', function()
+    if mp.get_property('loop-file', 'no') ~= 'no' then set_loop_mode('playlist')
+    elseif mp.get_property('loop-playlist', 'no') ~= 'no' then set_loop_mode('off')
+    else set_loop_mode('track') end
+end)
+
+local speed_memory_property = 'user-data/playback-controls/speed-memory'
+local speed_state_path = mp.command_native({'expand-path', '~~/speed-state.log'})
+local speed_min, speed_max = 0.01, 100
+
+local function valid_speed(speed)
+    return speed and speed >= speed_min and speed <= speed_max
+end
+
+local function read_speed_state()
+    local file = io.open(speed_state_path, 'rb')
+    if not file then return true, nil, 1 end
+    local size = file:seek('end') or 0
+    file:seek('set', math.max(0, size - 4096))
+    local tail = file:read('*a') or ''
+    file:close()
+    local enabled, current, previous = true, nil, 1
+    for remember, rate, preset in tail:gmatch('\n([01]) ([^%s]+) ([^%s]+)\n') do
+        rate, preset = tonumber(rate), tonumber(preset)
+        if valid_speed(rate) and valid_speed(preset) then
+            enabled, current, previous = remember == '1', rate, preset
+        end
     end
-    mp.set_property('loop-file', enable and 'inf' or 'no')
-    mp.osd_message(enable and '單檔循環已開啟' or '單檔循環已關閉')
+    return enabled, current, previous
+end
+
+local speed_memory, saved_speed, speed_preset = read_speed_state()
+local speed_from_cli = mp.get_property_bool('option-info/speed/set-from-commandline')
+if speed_memory and saved_speed and not speed_from_cli then
+    mp.set_property_number('speed', saved_speed)
+end
+local current_speed = mp.get_property_number('speed', 1)
+if not speed_memory then speed_preset = 1 end
+if current_speed ~= 1 then speed_preset = current_speed end
+mp.set_property_bool(speed_memory_property, speed_memory)
+
+local function write_speed_state(enabled)
+    local file, err = io.open(speed_state_path, 'ab')
+    if file then
+        local record = string.format('\n%d %.17g %.17g\n', enabled and 1 or 0,
+            enabled and current_speed or 1, enabled and speed_preset or 1)
+        local written, write_error = file:write(record)
+        local closed, close_error = file:close()
+        if written and closed then return true end
+        err = write_error or close_error
+    end
+    log.warn('Could not save playback speed: ' .. tostring(err))
+    return false
+end
+
+local speed_dirty = false
+local function save_speed_if_dirty()
+    if speed_dirty and write_speed_state(speed_memory) then speed_dirty = false end
+end
+
+local speed_save_timer = mp.add_timeout(0.4, save_speed_if_dirty)
+speed_save_timer:kill()
+local function remember_speed(speed)
+    if not valid_speed(speed) or speed == current_speed or mp.get_property_bool('option-info/speed/set-locally') then
+        return
+    end
+    current_speed = speed
+    if speed ~= 1 then speed_preset = speed end
+    if speed_memory then
+        speed_dirty = true
+        speed_save_timer:kill()
+        speed_save_timer:resume()
+    end
+end
+
+mp.observe_property('speed', 'number', function(_, speed) remember_speed(speed) end)
+mp.register_event('shutdown', function()
+    remember_speed(mp.get_property_number('speed'))
+    save_speed_if_dirty()
+end)
+
+local first_load = true
+mp.add_hook('on_load', 50, function()
+    if not speed_memory and not (first_load and speed_from_cli) then
+        remember_speed(mp.get_property_number('speed'))
+        mp.set_property_number('speed', 1)
+    end
+    first_load = false
+end)
+
+local function apply_speed(speed)
+    remember_speed(mp.get_property_number('speed'))
+    if mp.set_property_number('speed', speed) then
+        remember_speed(mp.get_property_number('speed'))
+        mp.osd_message(string.format('倍速 %g×', speed))
+    end
+end
+
+mp.register_script_message('toggle-speed', function()
+    local speed = mp.get_property_number('speed', 1)
+    apply_speed(speed == 1 and speed_preset or 1)
+end)
+
+mp.register_script_message('toggle-speed-memory', function()
+    remember_speed(mp.get_property_number('speed'))
+    local enabled = not speed_memory
+    if not write_speed_state(enabled) then
+        mp.osd_message('無法儲存倍速記憶設定')
+        return
+    end
+    speed_memory, speed_dirty = enabled, false
+    speed_save_timer:kill()
+    mp.set_property_bool(speed_memory_property, enabled)
+    mp.osd_message(enabled and '已開啟全域倍速記憶' or '已關閉全域倍速記憶')
 end)
 
 local shortcuts_visible = 'user-data/playback-controls/shortcuts-visible'
@@ -219,6 +358,7 @@ local step_definitions = {
     volume_small = {default = 0.5, label = '小幅音量調整', unit = '點'},
     volume_medium = {default = 2.5, label = '中幅音量調整', unit = '點'},
     volume_large = {default = 5, label = '大幅音量調整', unit = '點'},
+    speed = {default = 0.1, label = '倍速步進', unit = '×'},
 }
 local steps = {}
 for name, definition in pairs(step_definitions) do steps[name] = definition.default end
@@ -241,6 +381,10 @@ mp.register_script_message('adjust-step', function(name, direction)
             mp.commandv('script-binding', 'uosc/flash-timeline')
             mp.osd_message(string.format('%s %g 秒', sign > 0 and '前進' or '後退', step))
         end
+    elseif name == 'speed' then
+        local target = mp.get_property_number('speed', 1) + step * sign
+        target = tonumber(string.format('%.12g', math.max(speed_min, math.min(speed_max, target))))
+        apply_speed(target)
     else
         if mp.commandv('osd-bar', 'add', 'volume', step * sign) then
             local volume = mp.get_property_number('volume', 0)
@@ -262,11 +406,13 @@ local function draw_shortcuts()
         '↑ / ↓  音量 ±' .. steps.volume_small .. ' 點',
         'Ctrl+↑ / ↓  音量 ±' .. steps.volume_medium .. ' 點',
         'Shift+↑ / ↓  音量 ±' .. steps.volume_large .. ' 點',
-        '空格  播放 / 暫停',
-        'f  全螢幕    Esc  離開全螢幕',
-        'L  單檔循環    m  靜音    Backspace  回到 1×',
-        'Ctrl+O  開檔    Ctrl+Shift+O  加入佇列',
-        'Ctrl+V  開網址    F8  開關播放清單',
+        'Space  播放 / 暫停    E  停止    M  靜音',
+        'A / D  減慢 / 加快 ' .. steps.speed .. '×    S  切換原速與上次倍速',
+        'L  切換循環模式    R  隨機播放    Q  隨機開始',
+        'F  全螢幕    Esc  離開全螢幕    T  視窗置頂',
+        'H  開關播放清單    I  開關播放資訊',
+        'Ctrl+O  開檔    Ctrl+V  開網址',
+        'Ctrl+Z / Ctrl+Y  復原 / 重做清單操作',
     }, '\\N')
     shortcuts_overlay:update()
 end

@@ -113,7 +113,7 @@ internal sealed partial class PlaylistPanel
         return view;
     }
 
-    private void SetFileView(bool files)
+    private void SetFileView(bool files, bool focusView = true)
     {
         if (files == showingFiles) return;
         if (files) playlistFilter = filter.Text;
@@ -131,9 +131,9 @@ internal sealed partial class PlaylistPanel
             if (showingDrives) ShowDrives();
             else if (folderPath == null) BrowsePlayingFolder();
             else LoadBrowserFolder(folderPath, null);
-            browserList.Focus();
+            if (focusView) browserList.Focus();
         }
-        else list.Focus();
+        else if (focusView) list.Focus();
         UpdateButtons();
     }
 
@@ -288,6 +288,18 @@ internal sealed partial class PlaylistPanel
     private void AddBrowserFiles()
     {
         if (connected) AppendPaths(SelectedBrowserFiles());
+    }
+
+    private bool CanAppendBrowserContext(Control source)
+    {
+        return connected && source == browserList && source == mediaContextSource && browserContextFiles.Length > 0;
+    }
+
+    private void AppendBrowserContext(Control source)
+    {
+        if (!CanAppendBrowserContext(source)) return;
+        AppendPaths(browserContextFiles);
+        fileStatus.Text = string.Format("已加入播放清單 ({0})", browserContextFiles.Length);
     }
 
     private void StartBrowserDrag(object sender, ItemDragEventArgs e)

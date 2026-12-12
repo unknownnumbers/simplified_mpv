@@ -1,20 +1,22 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 
 internal sealed partial class PlaylistPanel
 {
-    private static readonly string[] ColumnKeys = { "title", "duration", "filename", "extension" };
+    private const string PositionColumn = "position";
+    private static readonly string[] ColumnKeys = { PositionColumn, "title", "duration", "filename", "extension" };
     private static readonly Dictionary<string, string> ColumnLabels = new Dictionary<string, string> {
-        { "title", "曲目" }, { "duration", "時長" }, { "filename", "檔名" }, { "extension", "副檔名" }
+        { PositionColumn, "序號" }, { "title", "曲目" }, { "duration", "時長" }, { "filename", "檔名" }, { "extension", "副檔名" }
     };
     private static readonly Dictionary<string, int> MinimumColumnWidths = new Dictionary<string, int> {
-        { "title", 68 }, { "duration", 88 }, { "filename", 68 }, { "extension", 60 }
+        { PositionColumn, 54 }, { "title", 68 }, { "duration", 88 }, { "filename", 68 }, { "extension", 60 }
     };
-    private readonly List<string> visibleColumns = new List<string> { "title", "duration" };
+    private readonly List<string> visibleColumns = new List<string> { PositionColumn, "title", "duration" };
     private readonly Dictionary<string, int> columnWidths = new Dictionary<string, int> {
-        { "title", 220 }, { "duration", 104 }, { "filename", 165 }, { "extension", 76 }
+        { PositionColumn, 65 }, { "title", 220 }, { "duration", 104 }, { "filename", 165 }, { "extension", 76 }
     };
     private readonly ContextMenuStrip columnMenu = new ContextMenuStrip();
     private int resizingColumn = -1, movingColumn = -1, insertionSlot = -1;
@@ -40,6 +42,9 @@ internal sealed partial class PlaylistPanel
             if (key != null && ColumnLabels.ContainsKey(key) && !restored.Contains(key)) restored.Add(key);
         if (restored.Count > 0)
         {
+            // Older layouts have no saved width for the sequence column.
+            if ((widths == null || !widths.ContainsKey(PositionColumn)) && !restored.Contains(PositionColumn))
+                restored.Insert(0, PositionColumn);
             visibleColumns.Clear();
             visibleColumns.AddRange(restored);
         }
@@ -105,7 +110,7 @@ internal sealed partial class PlaylistPanel
         activeSortColumn = key;
         sortDescending = descending;
         string order = key == null ? "" : ColumnLabels[key] + (descending ? "降序. " : "升序. ");
-        columns.AccessibleDescription = order + "點欄名可排序, 拖欄名可換位置.";
+        columns.AccessibleDescription = order + "曲目、時長、檔名和副檔名可點選排序. 拖欄名可換位置.";
         columns.Invalidate();
     }
 
@@ -118,7 +123,8 @@ internal sealed partial class PlaylistPanel
     {
         var widths = new int[visibleColumns.Count];
         int flex = visibleColumns.IndexOf("title");
-        if (flex < 0) flex = Math.Max(0, visibleColumns.IndexOf("filename"));
+        if (flex < 0) flex = visibleColumns.IndexOf("filename");
+        if (flex < 0) flex = visibleColumns[0] == PositionColumn && widths.Length > 1 ? 1 : 0;
         int totalMin = 0, desiredExtra = 0;
         for (int i = 0; i < widths.Length; ++i)
         {
@@ -218,6 +224,7 @@ internal sealed partial class PlaylistPanel
             {
                 switch (key)
                 {
+                    case PositionColumn: text = (entry.FullIndex + 1).ToString(CultureInfo.InvariantCulture); break;
                     case "title": text = entry.Title; break;
                     case "duration": text = DisplayDuration(entry); break;
                     case "filename": text = entry.FileStem; break;
@@ -225,8 +232,9 @@ internal sealed partial class PlaylistPanel
                 }
             }
             var flags = RowTextFlags | TextFormatFlags.EndEllipsis;
-            if (key == "duration") flags |= TextFormatFlags.Right;
-            Color color = entry == null || key == "duration" ? MutedColor : TextColor;
+            bool numeric = key == "duration" || key == PositionColumn;
+            if (numeric) flags |= TextFormatFlags.Right;
+            Color color = entry == null || numeric ? MutedColor : TextColor;
             TextRenderer.DrawText(graphics, text ?? "", list.Font,
                 Rectangle.FromLTRB(left, bounds.Top, right, bounds.Bottom), color, flags);
         }
@@ -325,7 +333,7 @@ internal sealed partial class PlaylistPanel
         ClearHeaderDrag();
         columns.Capture = false;
         if (saveLayout) SaveWindowPlacement();
-        if (sortKey != null)
+        if (sortKey != null && sortKey != PositionColumn)
         {
             bool descending = sortKey == activeSortColumn && !sortDescending;
             SetSortIndicator(sortKey, descending);

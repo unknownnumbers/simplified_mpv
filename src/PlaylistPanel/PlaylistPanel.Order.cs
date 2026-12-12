@@ -14,6 +14,7 @@ internal sealed partial class PlaylistPanel
         Comparer<string>.Create((a, b) => StrCmpLogicalW(a ?? "", b ?? ""));
 
     private string[] requestedOrder;
+    private string sortEditToken;
     private bool awaitingLocalMetadata;
     private readonly System.Windows.Forms.Timer orderCheck = new System.Windows.Forms.Timer { Interval = 300 };
 
@@ -71,14 +72,17 @@ internal sealed partial class PlaylistPanel
         return true;
     }
 
-    private void RequestQueueSort(string key, bool descending)
+    private void RequestQueueSort(string key, bool descending, bool finishingSort = false)
     {
         if (!connected || playlist.Count < 2) { ClearSortIndicator(); return; }
+        string expected = finishingSort ? string.Join(",", requestedOrder) : "";
+        if (!finishingSort) sortEditToken = Guid.NewGuid().ToString("N");
         awaitingLocalMetadata = (key == "duration" || key == "title") &&
             playlist.Any(row => row.LocalInfo != null && !row.LocalInfo.ReadFinished);
         requestedOrder = SortedQueue(key, descending);
         // Send even if this snapshot matches. A previous click may still be in flight.
-        connection.Send(new object[] { "script-message-to", "playlist_panel", "order-items", string.Join(",", requestedOrder) });
+        connection.Send(new object[] { "script-message-to", "playlist_panel", "order-items",
+            string.Join(",", requestedOrder), sortEditToken, expected });
     }
 
     private void ScheduleOrderCheck()
@@ -96,7 +100,7 @@ internal sealed partial class PlaylistPanel
         if (awaitingLocalMetadata)
         {
             if (playlist.Any(row => row.LocalInfo != null && !row.LocalInfo.ReadFinished)) return;
-            RequestQueueSort(activeSortColumn, sortDescending);
+            RequestQueueSort(activeSortColumn, sortDescending, true);
         }
         else if (!MatchesQueue(SortedQueue(activeSortColumn, sortDescending)))
             ClearSortIndicator();

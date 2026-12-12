@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -22,6 +23,9 @@ internal static class Program
     {
         if (args.Length == 3 && args[0] == "--folder-entries")
             return PlaylistPanel.WriteFolderEntries(args[1], args[2]);
+
+        if (args.Length == 3 && args[0] == "--live-info")
+            return LivePlaybackInfo.Run(args[1], args[2]);
 
         if (args.Length == 2 && args[0] == "--media-info")
         {
@@ -40,17 +44,20 @@ internal static class Program
             return 0;
         }
         int playerProcessId = 0;
-        if (args.Length < 1 || args.Length > 2 || string.IsNullOrWhiteSpace(args[0]) || args[0].Length > 240
+        if (args.Length < 1 || args.Length > 3 || string.IsNullOrWhiteSpace(args[0]) || args[0].Length > 240
             || args[0].IndexOfAny(new[] { '\\', '/', '\0' }) >= 0)
             return 2;
-        if (args.Length == 2 && (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out playerProcessId)
+        if (args.Length >= 2 && (!int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out playerProcessId)
             || playerProcessId <= 0))
+            return 2;
+        if (args.Length == 3 && args[2] != "fullscreen" && args[2] != "windowed")
             return 2;
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         string stateFile = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "playlist-panel-window.json"));
-        var panel = new PlaylistPanel(args[0], playerProcessId, stateFile);
+        var panel = new PlaylistPanel(args[0], playerProcessId, stateFile) { QueueUndoEnabled = args.Length == 3 };
+        if (args.Length == 3 && args[2] == "fullscreen") panel.StartedInFullscreen();
         Application.Run(panel);
         return panel.ClosedByPlayer ? 10 : 0;
     }
@@ -59,6 +66,7 @@ internal static class Program
 internal sealed partial class PlaylistPanel : Form
 {
     internal bool ClosedByPlayer { get; private set; }
+    internal bool QueueUndoEnabled { get; set; }
 
     private const int DefaultDpi = 96;
     private const int RowHeight = 34;
@@ -66,6 +74,7 @@ internal sealed partial class PlaylistPanel : Form
     private const int ColumnInnerPadding = 6;
     private const TextFormatFlags RowTextFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine
         | TextFormatFlags.VerticalCenter;
+    internal const string QueueRedoProperty = "user-data/playlist-panel/can-redo";
     private static readonly Color WindowColor = Color.FromArgb(24, 27, 33);
     private static readonly Color SurfaceColor = Color.FromArgb(32, 37, 46);
     private static readonly Color BorderColor = Color.FromArgb(54, 62, 75);
@@ -74,6 +83,7 @@ internal sealed partial class PlaylistPanel : Form
     private static readonly Color TextColor = Color.FromArgb(242, 245, 250);
     private static readonly Color MutedColor = Color.FromArgb(171, 181, 194);
     private static readonly Color AccentColor = Color.FromArgb(137, 198, 255);
+    private static readonly Color InactivePlaybackColor = Color.FromArgb(246, 122, 126);
 
     private readonly TextBox filter = new TextBox();
     private readonly QueueListBox list = new QueueListBox();
@@ -84,15 +94,15 @@ internal sealed partial class PlaylistPanel : Form
     private readonly Button attachmentSideButton;
     private readonly ContextMenuStrip attachmentSideMenu;
     private readonly ContextMenuStrip selectionMenu = new ContextMenuStrip();
-    private readonly ToolStripMenuItem attachLeft;
-    private readonly ToolStripMenuItem attachRight;
     private readonly Button play;
     private readonly Button remove;
     private readonly Button moveUp;
     private readonly Button moveDown;
+    private readonly Button locateCurrent;
     private readonly MpvConnection connection;
     private readonly Font panelFont;
     private readonly List<PlaylistEntry> playlist = new List<PlaylistEntry>();
+    private readonly HashSet<object> pendingRemovalIds = new HashSet<object>();
     private readonly Dictionary<string, long> playbackDurations = new Dictionary<string, long>();
     private readonly Dictionary<string, string> playbackTitles = new Dictionary<string, string>();
     private readonly Dictionary<string, LocalMediaInfo> localFiles = new Dictionary<string, LocalMediaInfo>(StringComparer.OrdinalIgnoreCase);
@@ -101,8 +111,13 @@ internal sealed partial class PlaylistPanel : Form
     private int metadataRepaintQueued;
     private volatile bool stopReadingMetadata;
     private bool connected;
+    private bool canRedoQueue;
+    private bool playbackPaused;
+    private bool playbackIdle;
     private bool updating;
     private bool queueSelectionCleared;
+    private PlaylistEntry activeEntry;
+    private string pendingRandomEntryId;
 
     public PlaylistPanel(string pipeName, int playerProcessId, string stateFile)
     {
@@ -192,17 +207,42 @@ internal sealed partial class PlaylistPanel : Form
         var mediaInfo = new ToolStripMenuItem("顯示媒體資訊...");
         Control contextSource = null;
         mediaInfo.Click += delegate { ShowMediaInfo(contextSource); };
+        var locateItem = new ToolStripMenuItem("定位目前曲目");
+        locateItem.Click += delegate { LocateCurrent(); };
         var randomStart = new ToolStripMenuItem("隨機開始");
         randomStart.Click += delegate {
             connection.Send(new object[] { "script-message-to", "playback_controls", "start-at-random-item" });
         };
-        selectionMenu.Items.AddRange(new ToolStripItem[] { mediaInfo, randomStart, new ToolStripSeparator(), selectRows });
+        var undoQueue = new ToolStripMenuItem("復原清單操作") { ShortcutKeyDisplayString = "Ctrl+Z" };
+        undoQueue.Click += delegate { RestoreQueueEdit(false); };
+        var redoQueue = new ToolStripMenuItem("重做清單操作") { ShortcutKeyDisplayString = "Ctrl+Y" };
+        redoQueue.Click += delegate { RestoreQueueEdit(true); };
+        var appendFileItems = new ToolStripMenuItem("加入播放清單");
+        appendFileItems.Click += delegate { AppendBrowserContext(contextSource); };
+        var removeDuplicates = new ToolStripMenuItem("清除重複曲目");
+        removeDuplicates.Click += delegate { RemoveQueueDuplicates(); };
+        var folderSettings = CreateFolderPlaylistMenu();
+        selectionMenu.Items.AddRange(new ToolStripItem[] {
+            appendFileItems, mediaInfo, locateItem, randomStart, removeDuplicates, undoQueue, redoQueue,
+            new ToolStripSeparator(), selectRows, folderSettings
+        });
         selectionMenu.Opening += delegate {
             contextSource = selectionMenu.SourceControl;
             mediaInfo.Enabled = CanShowMediaInfo(contextSource);
+            appendFileItems.Visible = showingFiles;
+            appendFileItems.Enabled = CanAppendBrowserContext(contextSource);
+            locateItem.Visible = !showingFiles;
+            locateItem.Enabled = activeEntry != null;
             randomStart.Visible = !showingFiles;
             randomStart.Enabled = connected && playlist.Count > 0;
+            removeDuplicates.Visible = !showingFiles && QueueUndoEnabled;
+            removeDuplicates.Enabled = connected && !showingFiles && QueueUndoEnabled && QueueDuplicateGroups().Length > 0;
+            undoQueue.Visible = !showingFiles && QueueUndoEnabled;
+            undoQueue.Enabled = connected;
+            redoQueue.Visible = !showingFiles && QueueUndoEnabled;
+            redoQueue.Enabled = connected && canRedoQueue;
             selectRows.Enabled = showingFiles ? browserList.Items.Count > 0 : list.Items.Count > 0;
+            folderSettings.Enabled = connected;
         };
         list.ContextMenuStrip = browserList.ContextMenuStrip = selectionMenu;
         InitializeMediaInfoTargets();
@@ -228,11 +268,10 @@ internal sealed partial class PlaylistPanel : Form
         attachmentControls.Controls.Add(attachmentSideButton, 1, 0);
 
         attachmentSideMenu = new ContextMenuStrip { Font = panelFont, ShowImageMargin = false, ShowCheckMargin = true };
-        attachLeft = new ToolStripMenuItem("貼到播放器左側");
-        attachLeft.Click += delegate { AttachToPlayer((int)AttachedSide.Left); };
-        attachRight = new ToolStripMenuItem("貼到播放器右側");
-        attachRight.Click += delegate { AttachToPlayer((int)AttachedSide.Right); };
-        attachmentSideMenu.Items.AddRange(new ToolStripItem[] { attachLeft, attachRight });
+        AddAttachmentOption("貼到播放器左側", AttachedSide.Left);
+        AddAttachmentOption("貼到播放器右側", AttachedSide.Right);
+        AddAttachmentOption("貼到播放器上方", AttachedSide.Above);
+        AddAttachmentOption("貼到播放器下方", AttachedSide.Below);
 
         columns.Dock = DockStyle.Fill;
         columns.BackColor = SurfaceColor;
@@ -246,7 +285,9 @@ internal sealed partial class PlaylistPanel : Form
         moveUp = CreateButton("上移", MoveSelectedUp);
         moveDown = CreateButton("下移", MoveSelectedDown);
         remove = CreateButton("移除", RemoveSelected);
-        footer.Controls.AddRange(new Control[] { play, moveUp, moveDown, remove, CreateColumnMenuButton() });
+        locateCurrent = CreateButton("目前曲目", LocateCurrent);
+        locateCurrent.AccessibleName = "定位目前曲目";
+        footer.Controls.AddRange(new Control[] { play, moveUp, moveDown, remove, locateCurrent, CreateColumnMenuButton() });
 
         status.Dock = DockStyle.Fill;
         status.AutoSize = true;
@@ -333,24 +374,30 @@ internal sealed partial class PlaylistPanel : Form
     private void ClickAttachmentButton()
     {
         if (attachedSide == AttachedSide.Free)
-            AttachToPlayer(0);
+            AttachToPlayer(AttachedSide.Free);
         else
             DetachFromPlayer();
     }
 
     private void ShowAttachmentSideMenu()
     {
-        attachLeft.Checked = lastAttachedSide == AttachedSide.Left;
-        attachRight.Checked = lastAttachedSide == AttachedSide.Right;
+        foreach (ToolStripMenuItem item in attachmentSideMenu.Items)
+            item.Checked = (AttachedSide)item.Tag == lastAttachedSide;
         attachmentSideMenu.Show(attachmentSideButton,
             new Point(attachmentSideButton.ClientSize.Width, attachmentSideButton.ClientSize.Height),
             ToolStripDropDownDirection.BelowLeft);
     }
 
+    private void AddAttachmentOption(string caption, AttachedSide side)
+    {
+        var item = new ToolStripMenuItem(caption) { Tag = side };
+        item.Click += delegate { AttachToPlayer(side); };
+        attachmentSideMenu.Items.Add(item);
+    }
+
     private void UpdateAttachmentControls(bool attached)
     {
         detachButton.Text = attached ? "解除貼合" : "貼合";
-        attachmentSideButton.Visible = !attached;
     }
 
     private void DrawPlaylistEntry(object sender, DrawItemEventArgs e)
@@ -367,7 +414,7 @@ internal sealed partial class PlaylistPanel : Form
         if (entry.Active)
         {
             int inset = ScalePixels(7, dpi);
-            using (var brush = new SolidBrush(AccentColor))
+            using (var brush = new SolidBrush(playbackPaused || playbackIdle ? InactivePlaybackColor : AccentColor))
                 e.Graphics.FillRectangle(brush, e.Bounds.X + ScalePixels(5, dpi), e.Bounds.Y + inset,
                     ScalePixels(3, dpi), e.Bounds.Height - 2 * inset);
         }
@@ -419,10 +466,37 @@ internal sealed partial class PlaylistPanel : Form
     private void ReceivePacket(Dictionary<string, object> packet)
     {
         var eventName = Field(packet, "event") as string;
-        if (eventName == "property-change" && (Field(packet, "name") as string) == "playlist")
+        if (eventName == "property-change")
         {
-            var entries = Field(packet, "data") as IList;
-            OnUiThread(delegate { ShowPlaylist(entries); });
+            string property = Field(packet, "name") as string;
+            switch (property)
+            {
+                case "playlist":
+                    var entries = Field(packet, "data") as IList;
+                    OnUiThread(delegate { ShowPlaylist(entries); });
+                    break;
+                case "fullscreen":
+                    object value = Field(packet, "data");
+                    if (value is bool) OnUiThread(delegate { SetPlayerFullscreen((bool)value); });
+                    break;
+                case "pause":
+                case "idle-active":
+                    var flag = Field(packet, "data") as bool?;
+                    if (flag.HasValue) OnUiThread(delegate { UpdatePlaybackMarker(property, flag.Value); });
+                    break;
+                case FolderPlaylistEnabledProperty:
+                    var enabled = Field(packet, "data") as bool?;
+                    if (enabled.HasValue) OnUiThread(delegate { folderPlaylistEnabled = enabled.Value; });
+                    break;
+                case FolderPlaylistSortProperty:
+                    var sort = Field(packet, "data") as string;
+                    if (sort != null) OnUiThread(delegate { folderPlaylistSort = sort; });
+                    break;
+                case QueueRedoProperty:
+                    var redoAvailable = Field(packet, "data") as bool?;
+                    if (redoAvailable.HasValue) OnUiThread(delegate { canRedoQueue = redoAvailable.Value; });
+                    break;
+            }
         }
         else if (eventName == "client-message")
         {
@@ -438,10 +512,34 @@ internal sealed partial class PlaylistPanel : Form
         }
     }
 
+    private void UpdatePlaybackMarker(string property, bool value)
+    {
+        bool wasInactive = playbackPaused || playbackIdle;
+        if (property == "pause") playbackPaused = value;
+        else playbackIdle = value;
+        if (wasInactive != (playbackPaused || playbackIdle)) list.Invalidate();
+    }
+
     private void ReceivePanelState(IList args)
     {
         switch (args[0] as string)
         {
+            case "portable-playlist-panel-locate-random":
+                if (args.Count == 2 && args[1] is string)
+                {
+                    pendingRandomEntryId = (string)args[1];
+                    LocateRandomEntry();
+                }
+                break;
+            case "portable-playlist-panel-toggle":
+                if (args.Count == 2)
+                    SetPlayerFullscreen((string)args[1] == "fullscreen");
+                if (SummonFullscreenPanel())
+                {
+                    connection.Send(new object[] { "script-message-to", "playlist_panel", "summoned" });
+                    break;
+                }
+                goto case "portable-playlist-panel-close";
             case "portable-playlist-panel-close":
                 ClosedByPlayer = true;
                 Close();
@@ -523,13 +621,17 @@ internal sealed partial class PlaylistPanel : Form
             }
         }
 
-        PlaylistEntry active = playing ?? current;
-        if (active != null)
-            active.Active = true;
+        activeEntry = playing ?? current;
+        if (activeEntry != null)
+            activeEntry.Active = true;
+        if (pendingRemovalIds.Count > 0)
+            pendingRemovalIds.IntersectWith(playlist.Select(entry => entry.Id));
 
+        bool firstSnapshot = !connected;
         connected = true;
         RequestLocalMetadata();
-        RenderPlaylist(true);
+        RenderPlaylist(true, firstSnapshot);
+        LocateRandomEntry();
         ScheduleOrderCheck();
     }
 
@@ -628,7 +730,7 @@ internal sealed partial class PlaylistPanel : Form
             seconds / 3600, seconds / 60 % 60, seconds % 60);
     }
 
-    private void RenderPlaylist(bool keepScroll)
+    private void RenderPlaylist(bool keepScroll, bool revealCurrent = false)
     {
         string query = (showingFiles ? playlistFilter : filter.Text).Trim();
         int topIndex = list.TopIndex;
@@ -680,7 +782,10 @@ internal sealed partial class PlaylistPanel : Form
                 if (anchorIndex < 0) anchorIndex = caretIndex;
                 if (anchorIndex >= 0) ListMessage(list.Handle, SetAnchorIndex, new IntPtr(anchorIndex), IntPtr.Zero);
                 if (caretIndex >= 0) ListMessage(list.Handle, SetCaretIndex, new IntPtr(caretIndex), IntPtr.Zero);
-                list.TopIndex = previousTop;
+                if (revealCurrent && activeIndex >= 0)
+                    CenterQueueRow(activeIndex);
+                else
+                    list.TopIndex = previousTop;
             }
         }
         finally
@@ -699,6 +804,41 @@ internal sealed partial class PlaylistPanel : Form
         else
             SetStatus(string.Empty);
         columns.Invalidate();
+    }
+
+    private void LocateCurrent()
+    {
+        pendingRandomEntryId = null;
+        if (activeEntry != null) LocateEntry(activeEntry, true);
+    }
+
+    private void LocateRandomEntry()
+    {
+        if (pendingRandomEntryId == null) return;
+        var entry = playlist.Find(row => Convert.ToString(row.Id, CultureInfo.InvariantCulture) == pendingRandomEntryId);
+        if (entry == null) return;
+        pendingRandomEntryId = null;
+        SetFileView(false, false);
+        LocateEntry(entry, false);
+    }
+
+    private void LocateEntry(PlaylistEntry entry, bool focus)
+    {
+        int index = list.Items.IndexOf(entry);
+        if (index < 0 && filter.TextLength > 0)
+        {
+            filter.Clear();
+            index = list.Items.IndexOf(entry);
+        }
+        if (index < 0) return;
+        if (focus) list.Focus();
+        CenterQueueRow(index);
+    }
+
+    private void CenterQueueRow(int index)
+    {
+        int visibleRows = list.ClientSize.Height / list.ItemHeight;
+        list.TopIndex = Math.Max(0, index - visibleRows / 2);
     }
 
     // A multi-select Windows list has a keyboard caret and a separate Shift range anchor.
@@ -768,6 +908,7 @@ internal sealed partial class PlaylistPanel : Form
         bool canAct = connected && entry != null && entry.Id != null;
         if (filesTab != null) filesTab.Enabled = connected && workingDirectory != null;
         add.Enabled = connected && (!showingFiles || HasSelectedBrowserFiles);
+        locateCurrent.Enabled = activeEntry != null;
         play.Enabled = remove.Enabled = canAct;
         bool single = canAct && list.SelectedIndices.Count == 1;
         moveUp.Enabled = single && entry.FullIndex > 0;
@@ -815,18 +956,35 @@ internal sealed partial class PlaylistPanel : Form
     {
         // The IPC writer enumerates the batch in order, so checking a
         // directory or playlist on a network share won't stall the drop.
-        connection.Send(AppendCommands(paths, playIfIdle));
+        connection.Send(AppendCommands(paths, playIfIdle, QueueUndoEnabled));
     }
 
-    private static IEnumerable<object[]> AppendCommands(string[] paths, bool playIfIdle)
+    private static IEnumerable<object[]> AppendCommands(string[] paths, bool playIfIdle, bool batchUndo)
     {
+        var batch = new List<object> { "script-message-to", "playlist_panel", "append-paths", playIfIdle ? "play" : "keep" };
         foreach (string path in paths)
         {
             if (string.IsNullOrWhiteSpace(path)) continue;
             string command = ExpandPlaylist(path) ? "loadlist" : "loadfile";
-            yield return new object[] { command, path, playIfIdle ? "append+play" : "append" };
-            playIfIdle = false;
+            if (batchUndo)
+            {
+                batch.Add(command);
+                batch.Add(path);
+            }
+            else
+            {
+                yield return new object[] { command, path, playIfIdle ? "append+play" : "append" };
+                playIfIdle = false;
+            }
         }
+        if (batch.Count > 4) yield return batch.ToArray();
+    }
+
+    private void RestoreQueueEdit(bool redo)
+    {
+        if (!connected || !QueueUndoEnabled) return;
+        ClearSortIndicator();
+        connection.Send(new object[] { "script-message-to", "playlist_panel", redo ? "redo-queue-edit" : "undo-queue-edit" });
     }
 
     private static bool ExpandPlaylist(string path)
@@ -863,10 +1021,41 @@ internal sealed partial class PlaylistPanel : Form
     {
         if (!remove.Enabled) return;
         var ids = new List<string>(list.SelectedItems.Count);
-        foreach (PlaylistEntry entry in list.SelectedItems)
-            if (entry.Id != null) ids.Add(Convert.ToString(entry.Id, CultureInfo.InvariantCulture));
-        if (ids.Count > 0)
-            connection.Send(new object[] { "script-message-to", "playlist_panel", "remove-items", string.Join(",", ids) });
+        int lastSelected = -1;
+        foreach (int index in list.SelectedIndices)
+        {
+            lastSelected = index;
+            var entry = (PlaylistEntry)list.Items[index];
+            if (entry.Id != null && pendingRemovalIds.Add(entry.Id))
+                ids.Add(Convert.ToString(entry.Id, CultureInfo.InvariantCulture));
+        }
+        if (ids.Count == 0) return;
+
+        // Skip rows already sent for removal when the next keypress arrives before mpv's reply.
+        int next = lastSelected + 1;
+        while (next < list.Items.Count && pendingRemovalIds.Contains(((PlaylistEntry)list.Items[next]).Id)) ++next;
+        if (next == list.Items.Count)
+        {
+            next = lastSelected - 1;
+            while (next >= 0 && pendingRemovalIds.Contains(((PlaylistEntry)list.Items[next]).Id)) --next;
+        }
+
+        updating = true;
+        list.BeginUpdate();
+        try
+        {
+            list.ClearSelected();
+            queueSelectionCleared = next < 0;
+            if (next >= 0)
+            {
+                list.SetSelected(next, true);
+                ListMessage(list.Handle, SetAnchorIndex, new IntPtr(next), IntPtr.Zero);
+                ListMessage(list.Handle, SetCaretIndex, new IntPtr(next), IntPtr.Zero);
+            }
+        }
+        finally { list.EndUpdate(); updating = false; UpdateButtons(); }
+
+        connection.Send(new object[] { "script-message-to", "playlist_panel", "remove-items", string.Join(",", ids) });
     }
 
     private void MoveSelectedUp()
@@ -920,7 +1109,7 @@ internal sealed partial class PlaylistPanel : Form
 
     protected override bool ProcessCmdKey(ref Message message, Keys keyData)
     {
-        if (keyData == Keys.F8)
+        if (keyData == Keys.H && !filter.Focused && !(showingFiles && folderAddress.Focused))
         {
             Close();
             return true;
@@ -930,6 +1119,14 @@ internal sealed partial class PlaylistPanel : Form
         {
             filter.Focus();
             filter.SelectAll();
+            return true;
+        }
+
+        bool redo = keyData == (Keys.Control | Keys.Y);
+        if (QueueUndoEnabled && (redo || keyData == (Keys.Control | Keys.Z)) && !filter.Focused && !(showingFiles && folderAddress.Focused))
+        {
+            const long repeatedKey = 1L << 30;
+            if ((message.LParam.ToInt64() & repeatedKey) == 0) RestoreQueueEdit(redo);
             return true;
         }
 
@@ -969,6 +1166,11 @@ internal sealed partial class PlaylistPanel : Form
         {
             switch (keyData)
             {
+                case Keys.Space:
+                    const long repeatedKey = 1L << 30;
+                    if (connected && (message.LParam.ToInt64() & repeatedKey) == 0)
+                        connection.Send(new object[] { "script-message-to", "playback_controls", "toggle-playback" });
+                    return true;
                 case Keys.Delete: RemoveSelected(); return true;
                 case Keys.Alt | Keys.Up: MoveSelectedUp(); return true;
                 case Keys.Alt | Keys.Down: MoveSelectedDown(); return true;
@@ -1042,9 +1244,9 @@ internal sealed class LocalMediaInfo
             if (result >= 0 && value.Type == UnsignedLongLong && value.Ticks != 0)
                 Interlocked.Exchange(ref Seconds, (long)(value.Ticks / (ulong)TimeSpan.TicksPerSecond));
 
-            PropVariantClear(ref value);
+            PropVariant.Clear(ref value);
             key = new PropertyKey { FormatId = SummaryPropertySet, PropertyId = 2 };
-            if (store.GetValue(ref key, out value) >= 0 && value.Type == 31 && value.Pointer != IntPtr.Zero)
+            if (store.GetValue(ref key, out value) >= 0 && value.Type == PropVariant.String && value.Pointer != IntPtr.Zero)
             {
                 string title = Marshal.PtrToStringUni(value.Pointer);
                 if (!string.IsNullOrWhiteSpace(title)) Title = title.Trim();
@@ -1052,41 +1254,15 @@ internal sealed class LocalMediaInfo
         }
         finally
         {
-            PropVariantClear(ref value);
+            PropVariant.Clear(ref value);
             Marshal.ReleaseComObject(store);
         }
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PropertyKey
-    {
-        public Guid FormatId;
-        public uint PropertyId;
-    }
-
-    [StructLayout(LayoutKind.Explicit, Size = 24)]
-    private struct PropVariant
-    {
-        [FieldOffset(0)] public ushort Type;
-        [FieldOffset(8)] public ulong Ticks;
-        [FieldOffset(8)] public IntPtr Pointer;
-    }
-
-    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPropertyStore
-    {
-        [PreserveSig] int GetCount(out uint count);
-        [PreserveSig] int GetAt(uint index, out PropertyKey key);
-        [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant value);
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr bindContext, uint flags,
         ref Guid interfaceId, out IPropertyStore store);
 
-    [DllImport("ole32.dll")]
-    private static extern int PropVariantClear(ref PropVariant value);
 }
 
 internal sealed class MpvConnection : IDisposable
@@ -1106,8 +1282,19 @@ internal sealed class MpvConnection : IDisposable
 
     public void Start()
     {
-        Send(new object[] { "observe_property", 1, "playlist" },
-            new object[] { "script-message-to", "playlist_panel", "state" });
+        Start(new object[] { "observe_property", 3, "pause" },
+            new object[] { "observe_property", 4, "idle-active" },
+            new object[] { "observe_property", 5, PlaylistPanel.FolderPlaylistEnabledProperty },
+            new object[] { "observe_property", 6, PlaylistPanel.FolderPlaylistSortProperty },
+            new object[] { "observe_property", 7, PlaylistPanel.QueueRedoProperty },
+            new object[] { "observe_property", 1, "playlist" },
+            new object[] { "observe_property", 2, "fullscreen" },
+            new object[] { "script-message-to", "playlist_panel", "state", "fullscreen-toggle" });
+    }
+
+    internal void Start(params object[][] commands)
+    {
+        Send(commands);
         Task.Run((Action)ReadPackets);
     }
 

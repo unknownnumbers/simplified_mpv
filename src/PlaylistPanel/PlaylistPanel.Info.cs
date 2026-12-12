@@ -12,6 +12,7 @@ internal sealed partial class PlaylistPanel
 {
     private Control mediaContextSource;
     private string mediaContextPath;
+    private string[] browserContextFiles = new string[0];
 
     private void InitializeMediaInfoTargets()
     {
@@ -53,6 +54,7 @@ internal sealed partial class PlaylistPanel
     {
         mediaContextSource = source;
         mediaContextPath = null;
+        browserContextFiles = new string[0];
         if (source == list)
         {
             PlaylistEntry entry;
@@ -78,6 +80,10 @@ internal sealed partial class PlaylistPanel
             }
             var file = row == null ? null : row.Tag as FileInfo;
             if (file != null) mediaContextPath = file.FullName;
+            if (!point.HasValue || (row != null && row.Selected))
+                browserContextFiles = SelectedBrowserFiles();
+            else if (file != null)
+                browserContextFiles = new[] { file.FullName };
         }
     }
 

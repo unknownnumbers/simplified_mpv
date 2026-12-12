@@ -10,7 +10,7 @@ internal sealed partial class PlaylistPanel
     internal static int WriteFolderEntries(string path, string sort)
     {
         string[] order = sort.Split('-');
-        if (order.Length != 2 || !ColumnLabels.ContainsKey(order[0]) ||
+        if (order.Length != 2 || order[0] == PositionColumn || !ColumnLabels.ContainsKey(order[0]) ||
             (order[1] != "asc" && order[1] != "desc")) return 2;
 
         try

@@ -1109,28 +1109,31 @@ internal sealed partial class PlaylistPanel : Form
 
     protected override bool ProcessCmdKey(ref Message message, Keys keyData)
     {
-        if (keyData == Keys.H && !filter.Focused && !(showingFiles && folderAddress.Focused))
+        // Treat shifted letters as aliases only for our own shortcuts, outside editors.
+        bool editing = filter.Focused || (showingFiles && folderAddress.Focused);
+        Keys shortcut = editing ? keyData : keyData & ~Keys.Shift;
+        if (shortcut == Keys.H && !editing)
         {
             Close();
             return true;
         }
 
-        if (keyData == (Keys.Control | Keys.F))
+        if (shortcut == (Keys.Control | Keys.F))
         {
             filter.Focus();
             filter.SelectAll();
             return true;
         }
 
-        bool redo = keyData == (Keys.Control | Keys.Y);
-        if (QueueUndoEnabled && (redo || keyData == (Keys.Control | Keys.Z)) && !filter.Focused && !(showingFiles && folderAddress.Focused))
+        bool redo = shortcut == (Keys.Control | Keys.Y);
+        if (QueueUndoEnabled && (redo || shortcut == (Keys.Control | Keys.Z)) && !editing)
         {
             const long repeatedKey = 1L << 30;
             if ((message.LParam.ToInt64() & repeatedKey) == 0) RestoreQueueEdit(redo);
             return true;
         }
 
-        if (keyData == (Keys.Control | Keys.A))
+        if (shortcut == (Keys.Control | Keys.A))
         {
             if (filter.Focused) filter.SelectAll();
             else if (showingFiles && folderAddress.Focused) folderAddress.SelectAll();

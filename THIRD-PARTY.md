@@ -14,3 +14,7 @@ are licensed under [CC BY-SA 4.0](licenses/CC-BY-SA-4.0.txt).
 | QuickJS-NG 0.14.0 | [Upstream release and source](https://github.com/quickjs-ng/quickjs/releases/tag/v0.14.0) and [original license](licenses/QuickJS-NG-LICENSE.txt). |
 
 The dependency hashes and original download URLs are in [dependencies.json](dependencies.json).
+
+## Window extension build
+
+The project builds `WindowRatio.dll` from [WindowRatio.c](src/WindowRatio.c) with [MinGW-w64 GCC](https://www.mingw-w64.org/). The v0.1.3 Windows package was built using [WinLibs GCC 16.2.0, MinGW-w64 14.0.0 UCRT, revision 3](https://github.com/brechtsanders/winlibs_mingw/releases/tag/16.2.0posix-23.1.3-14.0.0-ucrt-r3). The extension imports only Windows system libraries and uses the player's existing Lua 5.1 runtime. The compiler is a build tool and is excluded from the download.

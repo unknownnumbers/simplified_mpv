@@ -113,17 +113,18 @@ internal sealed partial class LivePlaybackInfo : Form
 
     protected override bool ProcessCmdKey(ref Message message, Keys keyData)
     {
-        if (keyData == Keys.I || keyData == (Keys.Shift | Keys.I) || keyData == Keys.Escape)
+        Keys shortcut = keyData & ~Keys.Shift;
+        if (shortcut == Keys.I || keyData == Keys.Escape)
         {
             Close();
             return true;
         }
-        if (keyData == (Keys.Control | Keys.C))
+        if (shortcut == (Keys.Control | Keys.C))
         {
             CopyRows(SelectedSection, true);
             return true;
         }
-        if (keyData == Keys.T || keyData == (Keys.Shift | Keys.T))
+        if (shortcut == Keys.T)
         {
             const long previousKeyState = 1L << 30;
             if ((message.LParam.ToInt64() & previousKeyState) == 0) ToggleTopMost();

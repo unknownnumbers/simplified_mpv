@@ -113,6 +113,15 @@ try {
         "/win32manifest:$manifest", "/out:$exe")
     & $csc @options @inputs
     if ($LASTEXITCODE -ne 0) { throw 'PlaylistPanel compilation failed.' }
+    # This Lua extension uses only Windows APIs. No C runtime or DLL entry point is needed.
+    $ratioSource = Join-Path $source 'src/WindowRatio.c'
+    $ratioModule = Join-Path $helpers 'WindowRatio.dll'
+    $cc = (Get-Command gcc.exe -CommandType Application | Select-Object -First 1).Source
+    $ccArgs = @('-m64', '-std=c11', '-Os', '-Wall', '-Wextra', '-Werror', '-nostdlib',
+        '-shared', '-s', '-Wl,--entry,0', '-o', $ratioModule, $ratioSource, '-luser32', '-lkernel32')
+    & $cc @ccArgs
+    if ($LASTEXITCODE -ne 0) { throw 'WindowRatio compilation failed.' }
+
     Set-Content -LiteralPath (Join-Path $package.FullName 'source-commit.txt') -Value $commit -Encoding ASCII
     $runtimeZip = Join-Path $build 'windows-x64.zip'
     [IO.Compression.ZipFile]::CreateFromDirectory($package.FullName, $runtimeZip)

@@ -41,6 +41,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destinati
 | 從隨機一項開始 | 在播放器的播放清單選單或清單視窗的右鍵選單選擇 `隨機開始`. 已開啟的清單會捲到抽中的曲目, 後續沿用目前的播放模式和清單順序. |
 | 選擇字幕和歌詞 | 影片字幕依序優先選擇 TC、SC、英文. 同一類別優先使用同名外掛字幕. 音樂優先顯示內嵌同步歌詞, 其次為同名 LRC. 右鍵選單可手動切換. |
 | 調整音量和續播設定 | 用上下方向鍵調音量, 加按 `Ctrl` 或 `Shift` 可放大步進. 重開播放器會沿用音量. 若需要記住進度及選軌, 可啟用續播選項. |
+| 鎖定目前視窗比例 | 在一般視窗中按右鍵, 選擇 `畫面` > `鎖定目前視窗比例`. 拖曳任一邊或角即可按目前比例縮放, 播放音樂時也能使用. 取消勾選後可分別調整寬高. 每個新視窗預設關閉. |
+| 字母快捷鍵 | 主視窗的字母快捷鍵和四組 Ctrl 組合鍵都支援大小寫. `Q` 和 `q` 都從隨機一項開始, `R` 和 `r` 都切換隨機播放. `Ctrl+O` 開啟檔案, 追加檔案請從播放清單選單選擇 `加入檔案`. |
 | 調整及記憶倍速 | `A` 減慢, `D` 加快, 預設步進 0.1×. `S` 在原速及上次使用的倍速之間切換. 預設開啟全域記憶, 可在倍速選單調整. |
 | 查看即時播放資訊 | `I` 開關獨立資訊視窗. 效能分頁可查看渲染器提供的各階段耗時, 以及預讀時長、讀取速率和前向緩衝曲線. `Ctrl+C` 可複製選取的列. 在播放器或資訊視窗按 `T`, 可切換目前視窗置頂. 右鍵選單的 `播放資訊顯示方式` 可選擇畫面內顯示. |
 | 重開資訊視窗 | 位置、大小、所選分頁及效能子頁會記住, 視窗自己的 `T` 置頂設定也會跨次保存. |
@@ -48,10 +50,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Install.ps1 -Destinati
 
 ## 從源碼構建
 
+構建視窗元件需要在 `PATH` 中提供 x64 MinGW-w64 GCC (`gcc.exe`). 使用播放器無需安裝編譯器.
+
 將 [dependencies.json](dependencies.json) 和 [runtime-lock.json](runtime-lock.json) 所列的上游二進位封裝放入同一個依賴資料夾. 切換至對應版本的源碼, 在 Windows PowerShell 執行下列指令. 對應源碼請見 [第三方授權](THIRD-PARTY.md).
 
 ```powershell
-.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.2
+.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.3
 ```
 
 ## 待辦

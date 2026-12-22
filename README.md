@@ -46,6 +46,8 @@ If you customized `portable_config/input.conf`, `menu.conf`, or `mpv.conf`, merg
 | Start from a random item | Choose `隨機開始` from the player's playlist menu or the queue's right-click menu. An open playlist scrolls to the chosen item. The existing playback mode and queue order still apply. |
 | Select subtitles and lyrics | Automatic video subtitle selection prefers TC, then SC, then English. Same-name sidecar subtitles take priority within each group. Music prefers embedded timed lyrics, with same-name LRC as a fallback. The right-click menu offers manual selection. |
 | Adjust sound and resume behavior | Use the up and down arrow keys for volume. Holding `Ctrl` or `Shift` sets a larger step. Volume carries across sessions. Playback position and track selection can be remembered by enabling the resume option. |
+| Lock the window aspect ratio | In a normal window, right-click and select `畫面` > `鎖定目前視窗比例`. Drag any edge or corner to scale the window at its current ratio, even when playing music. Clear the check mark to adjust width and height independently. Each new window starts unlocked. |
+| Use letter shortcuts | The player accepts upper- and lowercase letters. Press `Q` or `q` to start at a random item, and `R` or `r` to toggle shuffle. This also applies to the four Ctrl shortcuts. Use `Ctrl+O` to open files and `加入檔案` on the playlist menu to append them. |
 | Adjust and remember speed | `A` and `D` adjust playback speed by a configurable step, 0.1× by default. `S` switches between 1× and the last non-normal speed. Global speed memory is on by default and can be changed in the speed menu. |
 | View live playback information | `I` toggles a separate window with playback, video, audio, and performance tabs. The performance tab includes per-pass rendering times when the renderer reports them, plus graphs of buffer lead, read rate, and forward cache. Copy selected rows with `Ctrl+C`. Use `T` in the player or information window to toggle always-on-top for the focused window. Use `播放資訊顯示方式` in the right-click menu to choose the in-player display. |
 | Reopen the information window | The window restores its position, size, selected tab and performance page, and its own `T` setting across player restarts. |
@@ -53,10 +55,12 @@ If you customized `portable_config/input.conf`, `menu.conf`, or `mpv.conf`, merg
 
 ## Build from source
 
+Building the window extension requires x64 MinGW-w64 GCC (`gcc.exe`) on `PATH`. The player runs without a compiler.
+
 Save the pinned upstream files from [dependencies.json](dependencies.json) and the binary archives from [runtime-lock.json](runtime-lock.json) in a dependency folder. Run this command from the source checkout with a new output folder. See [Source and licenses](THIRD-PARTY.md) for the corresponding sources.
 
 ```powershell
-.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.2
+.\Build.ps1 -OutputDirectory .\dist -DependencyCache .\dependencies -Revision v0.1.3
 ```
 
 ## To do

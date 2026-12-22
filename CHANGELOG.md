@@ -1,3 +1,8 @@
+# v0.1.3
+
+- Added a window aspect ratio lock under `畫面` > `鎖定目前視窗比例`. It starts off in each window. Enable it to preserve the current playback area ratio while dragging any edge or corner, including during audio playback. The video keeps its original proportions.
+- Added uppercase aliases for ten letter shortcuts and four Ctrl shortcuts in the player. The playlist and playback information windows also accept shifted letter shortcuts outside text fields. Existing Shift+arrow controls are unchanged.
+
 # v0.1.2
 
 - Grouped the playlist and player in the Windows taskbar. The playlist restores its attached side, position, and size, supports four-sided attachment and Ctrl-drag snapping, and can be resized while attached.
